@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>あそぶーす バックログ</title>
+<style>
+:root{--bg:#f6f5f2;--card:#fff;--line:#ddd;--text:#222;--sub:#777;--accent:#e8743b;--warn:#d33}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,sans-serif;background:var(--bg);color:var(--text)}
+header{display:flex;gap:12px;align-items:center;padding:10px 16px;background:#222;color:#fff;flex-wrap:wrap}
+header h1{font-size:18px;margin:0 12px 0 0}header .sp{flex:1}
+button{cursor:pointer;border:1px solid var(--line);background:#fff;border-radius:6px;padding:6px 12px;font:inherit}
+button.pri{background:var(--accent);color:#fff;border-color:var(--accent)}button.on{background:var(--accent);color:#fff}
+nav{display:flex;gap:6px;padding:10px 16px}main{padding:0 16px 40px}
+.msg{max-width:520px;margin:60px auto;background:var(--card);padding:24px;border-radius:10px;text-align:center}
+form.f{max-width:560px;display:grid;gap:10px;background:var(--card);padding:16px;border-radius:10px}
+label{display:grid;gap:4px;font-size:13px;color:var(--sub)}input,select,textarea{font:inherit;padding:6px;border:1px solid var(--line);border-radius:6px}
+.cols{display:flex;gap:10px;overflow-x:auto;align-items:flex-start}
+.col{min-width:220px;flex:1;background:#ebe9e4;border-radius:8px;padding:8px}.col h3{font-size:14px;margin:4px 4px 8px}
+.card{background:var(--card);border-radius:6px;padding:8px;margin-bottom:8px;cursor:pointer;font-size:14px;box-shadow:0 1px 2px #0001}
+.meta{font-size:12px;color:var(--sub);margin-top:4px;display:flex;gap:6px;flex-wrap:wrap}.late{color:var(--warn);font-weight:bold}
+.gantt{overflow-x:auto;background:var(--card);border-radius:8px}.grow{display:flex;border-bottom:1px solid #eee;height:30px;align-items:center}
+.glabel{width:220px;min-width:220px;padding:0 8px;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;position:sticky;left:0;background:var(--card);z-index:1}
+.gtrack{position:relative;height:100%}.gbar{position:absolute;top:6px;height:18px;border-radius:4px;background:var(--accent);opacity:.85;cursor:pointer}
+.gbar.done{background:#8a8}.gbar.late{background:var(--warn)}.gtoday{position:absolute;top:0;bottom:0;width:2px;background:#36c}
+.gday{position:absolute;top:8px;font-size:10px;color:var(--sub)}
+dialog{max-width:640px;width:92%;border:none;border-radius:10px;padding:16px}dialog h2{margin-top:0;font-size:18px}
+.thread{max-height:240px;overflow-y:auto;border:1px solid #eee;border-radius:6px;padding:8px;margin:8px 0}
+.thread p{margin:0 0 8px;white-space:pre-wrap;font-size:14px}.thread b{font-size:12px;color:var(--sub)}
+.row{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:6px 0}.body{white-space:pre-wrap}
+</style>
+</head>
+<body>
+<header><h1>あそぶーす バックログ</h1><span id="boards"></span><span class="sp"></span><span id="who"></span></header>
+<nav id="tabs" hidden><button data-tab="new">① イシューを立てる</button><button data-tab="list">② 一覧</button><button data-tab="gantt">③ ガントチャート</button></nav>
+<main id="main"></main>
+<dialog id="dlg"></dialog>
+<script type="module" src="app.js"></script>
+</body>
+</html>

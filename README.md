@@ -1,0 +1,24 @@
+# あそぶーす バックログ (asobooth-backlog)
+
+あそぶーすのシステム担当用バックログ。宿題管理と制作管理の2ボードを、同じ画面で切り替えて使う。
+
+- 画面: このリポジトリの静的サイト(GitHub Pages)。`index.html` / `app.js` / `config.js`
+- データ・ログイン: Supabase(Googleログイン)。中身はログインした許可メンバーしか読めない(RLS)
+- タブ: ① イシューを立てる ② 一覧 ③ ガントチャート。カードを押すと詳細・承認・スレッド・制作物
+- 設計: `docs/design.md` / DB: `supabase/schema.sql` / 進み具合: `CLAUDE.md`
+
+## 動かし方
+1. Supabase で `supabase/schema.sql` を SQL Editor で流す
+2. `members` に管理者2人(秋雨・しの)を role=admin で入れる
+3. Supabase Auth で Google を有効化。URL Configuration の Site URL と Redirect URLs に GitHub Pages のURLを入れる
+4. `config.js` に Supabase の URL と anon キー(publishable key)を入れる。空欄だと画面は「設定待ち」
+5. GitHub Pages を main ブランチのルートで公開
+
+## 秘密の扱い(公開リポジトリ)
+- 入れていいのは Supabase の URL と anon キーだけ
+- service_role キー、Discord の Webhook URL、AI用トークンは絶対に入れない(Supabase の Secrets へ)
+- 本物のイシュー内容やメンバーのメールもリポジトリに書かない
+
+## 担当
+- 画面・DB: 秋雨 / Claude
+- Discord 期限通知: しの(`docs/design.md` 8章、`due_soon_issues` ビューと `notify_templates` を使う)

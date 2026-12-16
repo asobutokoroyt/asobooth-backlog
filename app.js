@@ -1,0 +1,195 @@
+import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js";
+
+const $ = (s) => document.querySelector(s);
+const main = $("#main");
+const dlg = $("#dlg");
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const ST = { requested: "承認待ち", todo: "未着手", in_progress: "進行中", review: "確認待ち", done: "完了", on_hold: "保留", rejected: "見送り" };
+const PR = { high: "高", mid: "中", low: "低" };
+const st = { sb: null, me: null, members: [], boards: [], board: null, issues: [], approvals: [], tab: "list" };
+
+const today = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; };
+const toDate = (s) => (s ? new Date(s + "T00:00:00") : null);
+const daysLeft = (s) => (s ? Math.round((toDate(s) - today()) / 864e5) : null);
+const name = (id) => st.members.find((m) => m.id === id)?.display_name || "";
+const label = (s) => (s === "done" && st.board?.slug === "production" ? "公開済み" : ST[s]);
+const isAdmin = () => st.me?.role === "admin";
+const statuses = () => (st.board?.requires_approval ? Object.keys(ST) : Object.keys(ST).filter((s) => s !== "requested"));
+
+function msg(html) { main.innerHTML = `<div class="msg">${html}</div>`; }
+
+async function start() {
+  if (!SUPABASE_URL || !SUPABASE_ANON_KEY) return msg("<h2>設定待ち</h2><p>config.js に Supabase の URL と anon キーがまだ入っていません。</p>");
+  const { createClient } = await import("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm");
+  st.sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+  const { data: { session } } = await st.sb.auth.getSession();
+  if (!session) return showLogin();
+  const email = session.user.email?.toLowerCase();
+  const { data: me } = await st.sb.from("members").select("*").eq("email", email).eq("active", true).maybeSingle();
+  if (!me) {
+    msg(`<h2>まだ許可されていません</h2><p>${esc(email)} はメンバーに登録されていません。秋雨さんかしのさんに連絡してね。</p><button id="out">ログアウト</button>`);
+    return ($("#out").onclick = logout);
+  }
+  st.me = me;
+  $("#who").innerHTML = `${esc(me.display_name)} <button id="out">ログアウト</button>`;
+  $("#out").onclick = logout;
+  const [{ data: members }, { data: boards }] = await Promise.all([
+    st.sb.from("members").select("id,display_name,role,active").eq("active", true).order("display_name"),
+    st.sb.from("boards").select("*").order("id"),
+  ]);
+  st.members = members || [];
+  st.boards = boards || [];
+  st.board = st.boards.find((b) => b.slug === localStorage.getItem("board")) || st.boards[0];
+  $("#tabs").hidden = false;
+  $("#tabs").onclick = (e) => { const t = e.target.dataset.tab; if (t) { st.tab = t; render(); } };
+  renderBoards();
+  await load();
+}
+
+function showLogin() {
+  msg(`<h2>ログイン</h2><p>許可されたGoogleアカウントで入ってね。</p><button class="pri" id="in">Googleでログイン</button>`);
+  $("#in").onclick = () => st.sb.auth.signInWithOAuth({ provider: "google", options: { redirectTo: location.origin + location.pathname } });
+}
+
+async function logout() { await st.sb.auth.signOut(); location.reload(); }
+
+function renderBoards() {
+  $("#boards").innerHTML = st.boards.map((b) => `<button data-b="${b.id}" class="${b.id === st.board?.id ? "on" : ""}">${esc(b.name)}</button>`).join(" ");
+  $("#boards").onclick = async (e) => {
+    const id = Number(e.target.dataset.b);
+    if (!id) return;
+    st.board = st.boards.find((b) => b.id === id);
+    localStorage.setItem("board", st.board.slug);
+    renderBoards();
+    await load();
+  };
+}
+
+async function load() {
+  if (!st.board) return msg("ボードがありません。schema.sql を流したか確認してね。");
+  const { data, error } = await st.sb.from("issues").select("*").eq("board_id", st.board.id).order("due_date", { nullsFirst: false }).order("id");
+  if (error) return msg(`読み込みに失敗しました: ${esc(error.message)}`);
+  st.issues = data || [];
+  const ids = st.issues.map((i) => i.id);
+  st.approvals = ids.length ? (await st.sb.from("approvals").select("*").in("issue_id", ids)).data || [] : [];
+  render();
+}
+
+function render() {
+  document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === st.tab));
+  ({ new: renderNew, list: renderList, gantt: renderGantt })[st.tab]();
+}
+
+function memberOptions(sel) {
+  return `<option value="">(なし)</option>` + st.members.map((m) => `<option value="${m.id}" ${m.id === sel ? "selected" : ""}>${esc(m.display_name)}</option>`).join("");
+}
+
+function renderNew() {
+  const hw = st.board.slug === "homework";
+  main.innerHTML = `<form class="f" id="nf">
+    <h2>${esc(st.board.name)}にイシューを立てる</h2>
+    <label>タイトル<input name="title" required maxlength="120" placeholder="${hw ? "〇〇の宿題" : "作ってほしいもの"}"></label>
+    <label>内容<textarea name="body" rows="5"></textarea></label>
+    <label>担当者${hw ? "(必須)" : ""}<select name="assignee_id" ${hw ? "required" : ""}>${memberOptions(null)}</select></label>
+    <div class="row"><label>開始日<input type="date" name="start_date"></label><label>期限<input type="date" name="due_date" ${hw ? "required" : ""}></label>
+    <label>優先度<select name="priority"><option value="mid">中</option><option value="high">高</option><option value="low">低</option></select></label>
+    <label>企画ID(4桁)<input name="kikaku_id" pattern="[0-9]{4}" size="6"></label></div>
+    ${st.board.requires_approval ? "<p>出したあと、秋雨さんとしのさんの承認で動き出します。</p>" : ""}
+    <button class="pri">立てる</button></form>`;
+  $("#nf").onsubmit = async (e) => {
+    e.preventDefault();
+    const f = Object.fromEntries(new FormData(e.target));
+    for (const k of ["assignee_id", "start_date", "due_date", "kikaku_id"]) if (!f[k]) f[k] = null;
+    const { error } = await st.sb.from("issues").insert({ ...f, board_id: st.board.id, requester_id: st.me.id });
+    if (error) return alert("立てられませんでした: " + error.message);
+    st.tab = "list";
+    await load();
+  };
+}
+
+function dueBadge(i) {
+  const d = daysLeft(i.due_date);
+  if (d === null || ["done", "rejected"].includes(i.status)) return i.due_date ? `期限 ${i.due_date}` : "";
+  return `<span class="${d <= 1 ? "late" : ""}">期限 ${i.due_date}(${d < 0 ? `${-d}日過ぎ` : d === 0 ? "今日" : `残り${d}日`})</span>`;
+}
+
+function approvalMarks(i) {
+  if (!st.board.requires_approval) return "";
+  return st.members.filter((m) => m.role === "admin").map((m) => {
+    const a = st.approvals.find((x) => x.issue_id === i.id && x.approver_id === m.id);
+    return `${esc(m.display_name)}${a ? (a.decision === "approve" ? "✅" : "❌") : "⬜"}`;
+  }).join(" ");
+}
+
+function renderList() {
+  const mine = localStorage.getItem("mine") === "1";
+  const list = st.issues.filter((i) => !mine || i.assignee_id === st.me.id || i.requester_id === st.me.id);
+  main.innerHTML = `<div class="row"><label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="mine" ${mine ? "checked" : ""}>自分のだけ</label></div>
+    <div class="cols">${statuses().map((s) => `<div class="col"><h3>${label(s)}(${list.filter((i) => i.status === s).length})</h3>
+    ${list.filter((i) => i.status === s).map((i) => `<div class="card" data-id="${i.id}"><div>${esc(i.title)}</div>
+    <div class="meta"><span>${esc(name(i.assignee_id) || "担当なし")}</span>${dueBadge(i)}<span>${PR[i.priority]}</span></div>
+    <div class="meta">${approvalMarks(i)}</div></div>`).join("")}</div>`).join("")}</div>`;
+  $("#mine").onchange = (e) => { localStorage.setItem("mine", e.target.checked ? "1" : "0"); renderList(); };
+  main.querySelectorAll(".card").forEach((c) => (c.onclick = () => openDetail(Number(c.dataset.id))));
+}
+
+function renderGantt() {
+  const items = st.issues.filter((i) => i.due_date && i.status !== "rejected")
+    .sort((a, b) => name(a.assignee_id).localeCompare(name(b.assignee_id)) || a.due_date.localeCompare(b.due_date));
+  if (!items.length) return (main.innerHTML = `<div class="msg">期限の入ったイシューがまだありません。</div>`);
+  const W = 28;
+  const t0 = today();
+  const startOf = (i) => toDate(i.start_date) || toDate(i.created_at.slice(0, 10));
+  let from = new Date(Math.min(t0 - 3 * 864e5, ...items.map((i) => startOf(i))));
+  let to = new Date(Math.max(t0.getTime() + 14 * 864e5, ...items.map((i) => toDate(i.due_date))));
+  const days = Math.round((to - from) / 864e5) + 1;
+  const x = (d) => Math.round((d - from) / 864e5) * W;
+  let head = "";
+  for (let k = 0; k < days; k++) {
+    const d = new Date(from.getTime() + k * 864e5);
+    if (d.getDate() === 1 || k === 0 || d.getDay() === 1) head += `<span class="gday" style="left:${k * W}px">${d.getMonth() + 1}/${d.getDate()}</span>`;
+  }
+  const today_ = `<div class="gtoday" style="left:${x(t0)}px"></div>`;
+  main.innerHTML = `<div class="gantt"><div class="grow"><div class="glabel"><b>担当 / イシュー</b></div><div class="gtrack" style="width:${days * W}px">${head}${today_}</div></div>
+    ${items.map((i) => {
+      const s = startOf(i), e = toDate(i.due_date);
+      const cls = i.status === "done" ? "done" : daysLeft(i.due_date) < 0 ? "late" : "";
+      return `<div class="grow"><div class="glabel" title="${esc(i.title)}">${esc(name(i.assignee_id) || "担当なし")} / ${esc(i.title)}</div>
+      <div class="gtrack" style="width:${days * W}px">${today_}<div class="gbar ${cls}" data-id="${i.id}" title="${esc(label(i.status))}" style="left:${x(s)}px;width:${Math.max(W, x(e) - x(s) + W)}px"></div></div></div>`;
+    }).join("")}</div>`;
+  main.querySelectorAll(".gbar").forEach((b) => (b.onclick = () => openDetail(Number(b.dataset.id))));
+}
+
+async function openDetail(id) {
+  const i = st.issues.find((x) => x.id === id);
+  const [c, d, h] = await Promise.all([
+    st.sb.from("comments").select("*").eq("issue_id", id).order("created_at"),
+    st.sb.from("deliverables").select("*").eq("issue_id", id).order("created_at"),
+    st.sb.from("status_history").select("*").eq("issue_id", id).order("changed_at"),
+  ]);
+  const canMove = isAdmin() || (i.assignee_id === st.me.id && !["requested", "rejected"].includes(i.status));
+  const moveTo = statuses().filter((s) => isAdmin() || !["requested", "rejected"].includes(s));
+  const who = (x) => (x.author_kind === "human" ? name(x.author_id) : x.author_kind === "claude" ? "Claude" : "ChatGPT");
+  dlg.innerHTML = `<h2>${esc(i.title)}</h2>
+    <div class="meta"><span>${label(i.status)}</span><span>担当 ${esc(name(i.assignee_id) || "なし")}</span><span>出した人 ${esc(name(i.requester_id) || i.created_by)}</span>${dueBadge(i)}</div>
+    <p class="body">${esc(i.body)}</p>
+    <div class="row">${approvalMarks(i)}</div>
+    ${isAdmin() && i.status === "requested" ? `<div class="row"><button class="pri" data-a="approve">承認</button><button data-a="reject">見送り</button></div>` : ""}
+    ${canMove ? `<div class="row">ステータス <select id="mv">${moveTo.map((s) => `<option value="${s}" ${s === i.status ? "selected" : ""}>${label(s)}</option>`).join("")}</select>
+      担当 <select id="as">${memberOptions(i.assignee_id)}</select> 期限 <input type="date" id="du" value="${i.due_date || ""}"><button id="sv">保存</button></div>` : ""}
+    <h3>制作物</h3>${(d.data || []).map((x) => `<div><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.label)}</a></div>`).join("") || "<div class=meta>まだありません</div>"}
+    <div class="row"><input id="dl" placeholder="名前"><input id="du2" placeholder="https://..." type="url"><button id="dadd">追加</button></div>
+    <h3>スレッド</h3><div class="thread">${(c.data || []).map((x) => `<p><b>${esc(who(x))} ${new Date(x.created_at).toLocaleString("ja-JP")}</b><br>${esc(x.body)}</p>`).join("") || "<div class=meta>まだありません</div>"}</div>
+    <div class="row"><textarea id="cm" rows="2" style="flex:1"></textarea><button class="pri" id="cadd">書く</button></div>
+    <details><summary>変更の記録</summary>${(h.data || []).map((x) => `<div class="meta">${new Date(x.changed_at).toLocaleString("ja-JP")} ${esc(x.changed_by)}: ${label(x.from_status) || "-"} → ${label(x.to_status)}</div>`).join("")}</details>
+    <div class="row"><span class="sp" style="flex:1"></span><button id="cl">閉じる</button></div>`;
+  const run = async (p) => { const { error } = await p; if (error) return alert("できませんでした: " + error.message); await load(); await openDetail(id); };
+  dlg.querySelectorAll("[data-a]").forEach((b) => (b.onclick = () => run(st.sb.from("approvals").upsert({ issue_id: id, approver_id: st.me.id, decision: b.dataset.a }))));
+  if (canMove) $("#sv").onclick = () => run(st.sb.from("issues").update({ status: $("#mv").value, assignee_id: $("#as").value || null, due_date: $("#du").value || null }).eq("id", id));
+  $("#dadd").onclick = () => $("#dl").value && $("#du2").value && run(st.sb.from("deliverables").insert({ issue_id: id, label: $("#dl").value, url: $("#du2").value }));
+  $("#cadd").onclick = () => $("#cm").value.trim() && run(st.sb.from("comments").insert({ issue_id: id, author_id: st.me.id, body: $("#cm").value.trim() }));
+  $("#cl").onclick = () => dlg.close();
+  if (!dlg.open) dlg.showModal();
+}
+
+start().catch((e) => msg(`エラー: ${esc(e.message)}`));
