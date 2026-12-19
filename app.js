@@ -180,13 +180,14 @@ function renderNew() {
     <div><div class="meta">担当者(複数えらべる)</div>${picker()}</div>
     <div class="row"><label>期限<input type="date" name="due_date" ${hw ? "required" : ""}></label>
     <label>優先度<select name="priority"><option value="mid">中</option><option value="high">高</option><option value="low">低</option></select></label>
-    <label>企画ID(4桁)<input name="kikaku_id" pattern="[0-9]{4}" size="6"></label></div>
+    <label>企画名(任意)<input name="kikaku_name" maxlength="100" placeholder="例: 画像福笑い"></label></div>
     ${st.board.requires_approval ? "<p>出したあと、秋雨さんとしのさんの承認で動き出します。</p>" : ""}
     <button class="pri">立てる</button></form>`;
   $("#nf").onsubmit = async (e) => {
     e.preventDefault();
     const f = Object.fromEntries(new FormData(e.target));
-    for (const k of ["due_date", "kikaku_id"]) if (!f[k]) f[k] = null;
+    f.kikaku_name = f.kikaku_name?.trim() || null;
+    if (!f.due_date) f.due_date = null;
     const a = readPicker(e.target);
     if (!a.assign_all && !a.assignee_ids.length) return alert("担当者を1人以上えらんでね");
     const { error } = await st.sb.from("issues").insert({ ...f, ...a, board_id: st.board.id, requester_id: st.me.id });
@@ -217,7 +218,7 @@ function renderList() {
   main.innerHTML = `<div class="row"><label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="mine" ${mine ? "checked" : ""}>自分のだけ</label></div>
     <div class="cols">${statuses().map((s) => `<div class="col"><h3><span>${label(s)}</span><span>${list.filter((i) => i.status === s).length}</span></h3>
     ${list.filter((i) => i.status === s).map((i) => `<div class="card" data-id="${i.id}" style="border-left-color:${esc(edge(i))}"><div>${esc(i.title)}</div>
-    <div class="meta">${chips(i)}${dueBadge(i)}<span>${PR[i.priority]}</span></div>
+    <div class="meta">${chips(i)}${dueBadge(i)}<span>${PR[i.priority]}</span>${i.kikaku_name ? `<span>${esc(i.kikaku_name)}</span>` : ""}</div>
     <div class="meta">${approvalMarks(i)}</div></div>`).join("")}</div>`).join("")}</div>`;
   $("#mine").onchange = (e) => { localStorage.setItem("mine", e.target.checked ? "1" : "0"); renderList(); };
   main.querySelectorAll(".card").forEach((c) => (c.onclick = () => openDetail(Number(c.dataset.id))));
@@ -260,7 +261,7 @@ async function openDetail(id) {
   const moveTo = statuses().filter((s) => isAdmin() || !["requested", "rejected"].includes(s));
   const who = (x) => (x.author_kind === "human" ? name(x.author_id) : x.author_kind === "claude" ? "Claude" : "ChatGPT");
   dlg.innerHTML = `<h2>${esc(i.title)}</h2>
-    <div class="meta"><span>${label(i.status)}</span><span>担当 ${chips(i)}</span><span>出した人 ${esc(name(i.requester_id) || i.created_by)}</span>${dueBadge(i)}</div>
+    <div class="meta"><span>${label(i.status)}</span><span>担当 ${chips(i)}</span>${i.kikaku_name ? `<span>企画 ${esc(i.kikaku_name)}</span>` : ""}<span>出した人 ${esc(name(i.requester_id) || i.created_by)}</span>${dueBadge(i)}</div>
     <p class="body">${esc(i.body)}</p>
     <div class="row">${approvalMarks(i)}</div>
     ${isAdmin() && i.status === "requested" ? `<div class="row"><button class="pri" data-a="approve">承認</button><button data-a="reject">見送り</button></div>` : ""}

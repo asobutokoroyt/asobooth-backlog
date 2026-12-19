@@ -6,6 +6,7 @@
 - 12/16 設計、公開先を GitHub Pages + Supabase に決定(秋雨さん)
 - 12/19 Supabase 作成、メンバー追加をリクエスト承認式に(002)
 - 12/19 担当者を7人+全員から色つき・複数選択に、開始日をなくして期限だけに、見た目をスマホ・PC両対応に(003)
+- 12/19 企画IDをやめて企画名の自由記入に(004)
 
 ---
 
@@ -20,7 +21,7 @@
 ## 2. 画面
 | タブ | 中身 |
 |---|---|
-| ① イシューを立てる | タイトル、内容、担当者(7人+全員から複数、必須)、期限、優先度、企画ID(4桁・任意)。開始日はなし |
+| ① イシューを立てる | タイトル、内容、担当者(7人+全員から複数、必須)、期限、優先度、企画名(自由記入・任意)。開始日はなし |
 | ② イシュー一覧 | ステータスごとの列で並ぶボード表示(リスト表示に切替可)。カードにタイトル・担当・期限・残り日数。制作ボードは承認マーク2つ(秋雨・しの) |
 | ③ ガントチャート | 登録日〜期限を横棒、期限に◆。期限の近い順。今日の線と、期限切れは赤。スマホは横スクロール |
 | 詳細(一覧から開く) | 内容、ステータス変更、承認ボタン(管理者だけ)、**スレッド(チャット)**、**制作物が見られる場所**(プレビューURL・リポジトリ・動画のリンク)、変更の記録 |
@@ -46,7 +47,7 @@
 |---|---|---|
 | `members` | メンバー兼ログインの許可リスト | email, display_name, role(admin/member), **discord_user_id**, active |
 | `boards` | 宿題 / 制作 の2つ | slug, name, requires_approval, **notify_days_before(7)** |
-| `issues` | イシュー本体 | board_id, title, body, status, priority, requester_id, **assignee_ids(複数), assign_all(全員), due_date**, kikaku_id, created_by(human/claude/chatgpt)。assignee_id と start_date は旧列で使わない |
+| `issues` | イシュー本体 | board_id, title, body, status, priority, requester_id, **assignee_ids(複数), assign_all(全員), due_date**, kikaku_name(企画名・自由記入), created_by(human/claude/chatgpt)。assignee_id・start_date・kikaku_id は旧列で使わない |
 | `assignees` | 担当者(ログインとは別) | name, color(#RRGGBB), sort_order, member_id(任意。ログインとのひも付け), discord_user_id, active |
 | `approvals` | 承認 | issue_id, approver_id, decision(approve/reject) |
 | `comments` | スレッド | issue_id, author_id, author_kind, body |

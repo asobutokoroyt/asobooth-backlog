@@ -3,7 +3,7 @@
 -- ※APIキー・パスワード・DiscordのWebhook URLはこのファイルにもリポジトリにも書かない。
 -- ※このファイルは公開リポジトリに置く前提。メールアドレスや本物のデータも書かない。
 -- ※ログインしていない人(anon)はどのテーブルも読めない。読めるのは members に載ったログイン済みの人だけ。
--- ※流したあとの変更は supabase/migrations/ の番号順。新しく作るときはこのファイルだけでよい(003まで反映済み)。
+-- ※流したあとの変更は supabase/migrations/ の番号順。新しく作るときはこのファイルだけでよい(004まで反映済み)。
 
 -- =========================================================
 -- 0. 種類
@@ -110,7 +110,8 @@ create table issues (
   assign_all   boolean not null default false, -- 「全員」
   start_date   date,                          -- 旧: 使わない(期限だけにした)
   due_date     date,                          -- 期限(ガントの終わり・Discord通知に使う)
-  kikaku_id    text check (kikaku_id ~ '^[0-9]{4}$'), -- 企画の4桁ID(あれば)
+  kikaku_id    text check (kikaku_id ~ '^[0-9]{4}$'), -- 旧: 使わない(企画名に変えた)
+  kikaku_name  text check (length(kikaku_name) <= 100), -- 企画名(自由記入、任意)
   created_by   actor_kind not null default 'human',
   created_at   timestamptz not null default now(),
   updated_at   timestamptz not null default now(),
@@ -432,20 +433,20 @@ $$;
 
 create or replace function ai_add_issue(
   p_actor text, p_board text, p_title text, p_body text default '',
-  p_assignee_names text[] default '{}', p_due date default null
+  p_assignee_names text[] default '{}', p_due date default null, p_kikaku_name text default null
 ) returns bigint
 language plpgsql security definer set search_path = public as $$
 declare new_id bigint;
 begin
   if p_actor not in ('claude', 'chatgpt') then raise exception 'p_actor は claude か chatgpt'; end if;
   perform set_config('app.actor', p_actor, true);
-  insert into issues (board_id, title, body, assignee_ids, assign_all, due_date, created_by)
+  insert into issues (board_id, title, body, assignee_ids, assign_all, due_date, kikaku_name, created_by)
   values (
     (select id from boards where slug = p_board),
     p_title, p_body,
     coalesce((select array_agg(id) from assignees where name = any (p_assignee_names) and name <> '全員'), '{}'),
     '全員' = any (p_assignee_names),
-    p_due, p_actor::actor_kind
+    p_due, nullif(trim(p_kikaku_name), ''), p_actor::actor_kind
   )
   returning id into new_id;
   return new_id;
@@ -489,12 +490,12 @@ begin
 end $$;
 
 revoke execute on function ai_list_open(text)                                       from public, anon, authenticated;
-revoke execute on function ai_add_issue(text, text, text, text, text[], date)       from public, anon, authenticated;
+revoke execute on function ai_add_issue(text, text, text, text, text[], date, text) from public, anon, authenticated;
 revoke execute on function ai_set_progress(text, bigint, issue_status, text)        from public, anon, authenticated;
 revoke execute on function ai_post_comment(text, bigint, text)                      from public, anon, authenticated;
 revoke execute on function ai_add_deliverable(text, bigint, text, text, text)       from public, anon, authenticated;
 grant  execute on function ai_list_open(text)                                       to service_role;
-grant  execute on function ai_add_issue(text, text, text, text, text[], date)       to service_role;
+grant  execute on function ai_add_issue(text, text, text, text, text[], date, text) to service_role;
 grant  execute on function ai_set_progress(text, bigint, issue_status, text)        to service_role;
 grant  execute on function ai_post_comment(text, bigint, text)                      to service_role;
 grant  execute on function ai_add_deliverable(text, bigint, text, text, text)       to service_role;
