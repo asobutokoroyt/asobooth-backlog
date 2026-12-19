@@ -1,6 +1,9 @@
-import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js";
+import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js?v=20261219-1520";
+
+const VERSION = "20261219-1520";
 
 const $ = (s) => document.querySelector(s);
+if (document.querySelector("#ver")) document.querySelector("#ver").textContent = `版 ${VERSION}`;
 const main = $("#main");
 const dlg = $("#dlg");
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -152,8 +155,11 @@ const THEME = {
 function renderBoards() {
   const t = THEME[st.board?.slug] || { ic: "📋", sub: "" };
   document.body.dataset.board = st.board?.slug || "";
-  $("#banner").hidden = !st.board;
-  $("#banner").innerHTML = st.board ? `<span class="ic">${t.ic}</span><div><b>${esc(st.board.name)}</b><small>${esc(t.sub)}</small></div>` : "";
+  const bn = $("#banner");
+  if (bn) {
+    bn.hidden = !st.board;
+    bn.innerHTML = st.board ? `<span class="ic">${t.ic}</span><div><b>${esc(st.board.name)}</b><small>${esc(t.sub)}</small></div>` : "";
+  }
   $("#boards").innerHTML = st.boards.map((b) => `<button data-b="${b.id}" class="${b.id === st.board?.id ? "on" : ""}">${esc(b.name)}</button>`).join(" ");
   $("#boards").onclick = async (e) => {
     const id = Number(e.target.dataset.b);
@@ -234,12 +240,14 @@ function renderList() {
 }
 
 function renderGantt() {
-  const items = st.issues.filter((i) => i.due_date && i.status !== "rejected").sort((a, b) => a.due_date.localeCompare(b.due_date) || a.id - b.id);
-  if (!items.length) return (main.innerHTML = `<div class="msg">期限の入ったイシューがまだありません。</div>`);
+  const live = st.issues.filter((i) => i.status !== "rejected");
+  const items = live.filter((i) => i.due_date).sort((a, b) => a.due_date.localeCompare(b.due_date) || a.id - b.id);
+  const nodue = live.filter((i) => !i.due_date).sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id - b.id);
+  if (!items.length && !nodue.length) return (main.innerHTML = `<div class="msg">イシューがまだありません。</div>`);
   const W = 28;
   const t0 = today();
   const made = (i) => toDate(i.created_at.slice(0, 10));
-  const from = new Date(Math.min(t0 - 3 * 864e5, ...items.map((i) => Math.min(made(i), toDate(i.due_date)))));
+  const from = new Date(Math.min(t0 - 3 * 864e5, ...items.map((i) => Math.min(made(i), toDate(i.due_date))), ...nodue.map((i) => Math.min(made(i), t0))));
   const to = new Date(Math.max(t0.getTime() + 14 * 864e5, ...items.map((i) => toDate(i.due_date))));
   const days = Math.round((to - from) / 864e5) + 1;
   const x = (d) => Math.round((d - from) / 864e5) * W;
@@ -249,14 +257,20 @@ function renderGantt() {
     if (d.getDate() === 1 || k === 0 || d.getDay() === 1) head += `<span class="gday" style="left:${k * W}px">${d.getMonth() + 1}/${d.getDate()}</span>`;
   }
   const line = `<div class="gtoday" style="left:${x(t0)}px"></div>`;
+  const lab = (i) => `<div class="glabel" data-id="${i.id}" title="${esc(i.title)} / ${esc(assigneeText(i))}">${esc(i.title)} ${chips(i)}</div>`;
+  const rowDue = (i) => {
+    const s = Math.min(made(i), toDate(i.due_date)), e = toDate(i.due_date);
+    const cls = i.status === "done" ? "done" : daysLeft(i.due_date) < 0 ? "late" : "";
+    return `<div class="grow">${lab(i)}<div class="gtrack" style="width:${days * W}px">${line}<div class="gbar ${cls}" data-id="${i.id}" title="期限 ${esc(i.due_date)} / ${esc(label(i.status))}" style="left:${x(s)}px;width:${x(e) - x(s) + W}px"></div><div class="gdue" style="left:${x(e) + W - 6}px">◆</div></div></div>`;
+  };
+  const rowNo = (i) => {
+    const s = Math.min(made(i), t0);
+    return `<div class="grow nodue">${lab(i)}<div class="gtrack" style="width:${days * W}px">${line}<div class="gbar open ${i.status === "done" ? "done" : ""}" data-id="${i.id}" title="期限なし / ${esc(label(i.status))}" style="left:${x(s)}px;width:${x(t0) - x(s) + W}px"></div><span class="gnodue" data-id="${i.id}" style="left:${x(t0) + W + 4}px">期限なし</span></div></div>`;
+  };
   main.innerHTML = `<div class="gantt"><div class="grow"><div class="glabel"><b>イシュー / 担当</b></div><div class="gtrack" style="width:${days * W}px">${head}${line}</div></div>
-    ${items.map((i) => {
-      const s = Math.min(made(i), toDate(i.due_date)), e = toDate(i.due_date);
-      const cls = i.status === "done" ? "done" : daysLeft(i.due_date) < 0 ? "late" : "";
-      return `<div class="grow"><div class="glabel" title="${esc(i.title)} / ${esc(assigneeText(i))}">${esc(i.title)} ${chips(i)}</div>
-      <div class="gtrack" style="width:${days * W}px">${line}<div class="gbar ${cls}" data-id="${i.id}" title="期限 ${esc(i.due_date)} / ${esc(label(i.status))}" style="left:${x(s)}px;width:${x(e) - x(s) + W}px"></div><div class="gdue" style="left:${x(e) + W - 6}px">◆</div></div></div>`;
-    }).join("")}</div>`;
-  main.querySelectorAll(".gbar").forEach((b) => (b.onclick = () => openDetail(Number(b.dataset.id))));
+    ${items.map(rowDue).join("")}
+    ${nodue.length ? `<div class="grow gsep"><div class="glabel">期限なし(${nodue.length}件)</div><div class="gtrack" style="width:${days * W}px"></div></div>${nodue.map(rowNo).join("")}` : ""}</div>`;
+  main.querySelectorAll(".gantt [data-id]").forEach((b) => (b.onclick = () => openDetail(Number(b.dataset.id))));
 }
 
 async function openDetail(id) {
