@@ -144,7 +144,16 @@ async function loadRequests() {
   };
 }
 
+const THEME = {
+  homework: { ic: "📒", sub: "システム担当の宿題ノート ・ 誰が・いつまでに" },
+  production: { ic: "🎬", sub: "制作スタジオ ・ 要望 → 承認 → 制作 → 公開" },
+};
+
 function renderBoards() {
+  const t = THEME[st.board?.slug] || { ic: "📋", sub: "" };
+  document.body.dataset.board = st.board?.slug || "";
+  $("#banner").hidden = !st.board;
+  $("#banner").innerHTML = st.board ? `<span class="ic">${t.ic}</span><div><b>${esc(st.board.name)}</b><small>${esc(t.sub)}</small></div>` : "";
   $("#boards").innerHTML = st.boards.map((b) => `<button data-b="${b.id}" class="${b.id === st.board?.id ? "on" : ""}">${esc(b.name)}</button>`).join(" ");
   $("#boards").onclick = async (e) => {
     const id = Number(e.target.dataset.b);
