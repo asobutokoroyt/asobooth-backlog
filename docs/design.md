@@ -1,6 +1,6 @@
 # あそぶーす バックログ 設計案 v1(たたき台)
 
-作成: 2026-12-16 / v1: 公開先を GitHub Pages(公開リポジトリ)+ Supabase に変更(秋雨さん決定 12/16)。秋雨さんが通話で話した内容と「連携ルール案 v2」の決定事項から。まだSupabaseにもリポジトリにも何も作っていない。SQLのたたき台は同じフォルダの `schema.sql`。
+作成: 2026-12-16 / v2(12/19): メンバー追加を「アクセスのリクエスト → 管理者がサイトで承認」に変更(秋雨さん決定)。v1: 公開先を GitHub Pages(公開リポジトリ)+ Supabase に変更(秋雨さん決定 12/16)。秋雨さんが通話で話した内容と「連携ルール案 v2」の決定事項から。まだSupabaseにもリポジトリにも何も作っていない。SQLのたたき台は同じフォルダの `schema.sql`。
 
 リポジトリ名は **仮置き**(秋雨さんが「asobusu」表記を避けて booth 系にしたい。候補: シートのタブ名で使っている `asobooth` に合わせて `asobooth-backlog` など)。この文書では「バックログのリポジトリ」と呼ぶ。
 
@@ -49,6 +49,7 @@
 | `status_history` | ステータスの記録 | from, to, changed_by, changed_at |
 | `notification_log` | 通知を送った記録(二重送信よけ) | issue_id, days_left, due_date, sent_at |
 | `notify_templates` | 通知の文面(残り日数ごと) | days_left, template |
+| `access_requests` | 参加のリクエスト | email(ログイン中のGoogleメール), display_name, message, status(pending/approved/rejected), decided_at, decided_by |
 
 ### 行ごとの権限(RLS)の方針
 - `members` に載っていて active な人だけが **何でも読める**。載っていない人は、ログインできても何も見えない。
@@ -57,14 +58,21 @@
 - スレッドはメンバー全員が書ける。消せるのは書いた本人と管理者。
 - 通知の文面は管理者が直せる(コードを触らずに文面だけ変えられる)。
 
-## 5. ログインと許可リスト
+## 5. ログインとメンバーの追加(リクエスト承認式、12/19 秋雨さん決定)
+Googleスプレッドシートの「アクセス権をリクエスト」と同じ流れ。メンバーを足すのにSQLは要らない。
 1. Supabase の Auth で Google ログインをオンにする(共有アカウントのGoogle Cloudで OAuth クライアントを作る)。
-2. 管理者が先に `members` にメンバーのGoogleメールを入れる。
-3. 守りは2段:
-   - **RLS**(必ず効く): 許可リストにない人には何も見えない。
-   - **登録前フック**(任意): Supabaseの「Before User Created」フックで、許可リストにないGoogleアカウントは登録自体を止める。無料プランで使えるかは作るときに確認。
-4. ログイン後の戻り先: Supabase の「Authentication → URL Configuration」の Site URL と Redirect URLs に **GitHub Pages のURL**(例 `https://asobutokoroyt.github.io/asobooth-backlog/`、リポジトリ名が決まったら確定)を入れる。Google Cloud 側の「承認済みのリダイレクトURI」に入れるのは GitHub Pages ではなく **Supabase のコールバックURL**(`https://<プロジェクトID>.supabase.co/auth/v1/callback`)。
-5. 鍵の置き場所は7章のとおり。
+2. 最初の管理者2人(秋雨さん・しのさん)だけは、SQL Editor で `members` に role=admin で入れる。
+3. メンバー候補は、サイトにGoogleでログイン → 表示名とひとことを書いて「アクセスをリクエスト」。画面は「リクエスト中」になる。
+4. 管理者には上に「参加リクエスト N件」ボタンが出る。押すと一覧で、承認か見送りを押すだけ。
+   - 承認すると `members` に role=member で入る(前にいた人は active に戻るだけで、役割は変わらない)。
+   - 見送られた人や、メンバーから外れた人は、もう一度リクエストを出せる。
+5. 守り:
+   - RLS: メンバーでない人に見えるのは自分のリクエスト1件だけ。ログインしていない人は何も読めない。
+   - リクエストで出せるのは自分のログイン中のメールだけ。状態を自分で「承認」にはできない。
+   - 承認・見送りは管理者だけが呼べる関数(`approve_access_request` / `reject_access_request`)。
+   - Supabaseの「Before User Created」フックは使わない(使うとリクエストする人がログインできなくなる)。
+6. ログイン後の戻り先: Supabase の「Authentication → URL Configuration」の Site URL と Redirect URLs に **GitHub Pages のURL**(例 `https://asobutokoroyt.github.io/asobooth-backlog/`、リポジトリ名が決まったら確定)を入れる。Google Cloud 側の「承認済みのリダイレクトURI」に入れるのは GitHub Pages ではなく **Supabase のコールバックURL**(`https://<プロジェクトID>.supabase.co/auth/v1/callback`)。
+7. 鍵の置き場所は7章のとおり。
 
 ## 6. AI(Claude・ChatGPT)が書き込む方法
 - Supabase公式のMCP(AI用の接続口)は、**開発者と同じ全部の権限で動き、テーブルごとに絞れない**(Supabaseのドキュメントより)。データに紛れた指示でAIが危ない操作をする恐れもあるので、ふだんの書き込みには使わない。秋雨さんが作るときに読み取り専用で使うのはアリ。
@@ -143,7 +151,7 @@
 
 ## 9. 作る順番(秋雨さんのOKのあと)
 1. リポジトリ名を決めて共有GitHubに作る(公開。候補 asobooth-backlog)。
-2. Supabaseで `schema.sql` を流す → 管理者2人をメンバーに入れる。
+2. Supabaseで `schema.sql` を流す → 管理者2人をメンバーに入れる。ほかのメンバーはサイトからリクエストして承認。
 3. Google ログインの設定。
 4. 画面(①〜③と詳細)を作って GitHub Pages に出す。Supabase の戻り先URLを設定。ログインしていない状態で何も読めないことを確かめる。
 5. AI用の中継口を作って Claude・ChatGPT に登録。

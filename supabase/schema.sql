@@ -3,6 +3,7 @@
 -- ※APIキー・パスワード・DiscordのWebhook URLはこのファイルにもリポジトリにも書かない。
 -- ※このファイルは公開リポジトリに置く前提。メールアドレスや本物のデータも書かない。
 -- ※ログインしていない人(anon)はどのテーブルも読めない。読めるのは members に載ったログイン済みの人だけ。
+-- ※流したあとの変更は supabase/migrations/ の番号順。新しく作るときはこのファイルだけでよい(002まで反映済み)。
 
 -- =========================================================
 -- 0. 種類
@@ -456,24 +457,65 @@ grant  execute on function ai_post_comment(text, bigint, text)                  
 grant  execute on function ai_add_deliverable(text, bigint, text, text, text)       to service_role;
 
 -- =========================================================
--- 8. (任意)許可リストにないGoogleアカウントは登録自体を止める
---    Supabaseの「Before User Created」フック。無料プランで使えるかは作るときに確認。
---    使えなくても、上のRLSで許可リスト外の人には何も見えない。
+-- 8. アクセスのリクエスト(メンバー追加はSQL不要)
+--    許可リスト外の人はログイン後に「アクセスをリクエスト」→ 管理者がサイトで承認すると members に入る。
+--    Supabaseの「Before User Created」フックは使わない(リクエストする人が登録できなくなるため)。
 -- =========================================================
-create or replace function hook_allow_only_members(event jsonb) returns jsonb
-language plpgsql as $$
+create table access_requests (
+  id           bigint generated always as identity primary key,
+  email        text not null unique default lower(auth.jwt() ->> 'email') check (email = lower(email)),
+  display_name text not null check (length(display_name) between 1 and 40),
+  message      text not null default '' check (length(message) <= 300),
+  status       text not null default 'pending' check (status in ('pending', 'approved', 'rejected')),
+  created_at   timestamptz not null default now(),
+  decided_at   timestamptz,
+  decided_by   uuid references members(id)
+);
+
+alter table access_requests enable row level security;
+revoke all on access_requests from anon;
+grant select, insert, update on access_requests to authenticated;
+
+create policy access_requests_select on access_requests for select
+  using (email = lower(auth.jwt() ->> 'email') or is_admin());
+create policy access_requests_insert on access_requests for insert
+  with check (
+    email = lower(auth.jwt() ->> 'email')
+    and status = 'pending' and decided_at is null and decided_by is null
+    and not is_member()
+  );
+create policy access_requests_resend on access_requests for update
+  using (email = lower(auth.jwt() ->> 'email') and status <> 'pending' and not is_member())
+  with check (
+    email = lower(auth.jwt() ->> 'email')
+    and status = 'pending' and decided_at is null and decided_by is null
+  );
+
+create or replace function approve_access_request(p_id bigint) returns void
+language plpgsql security definer set search_path = public as $$
+declare r access_requests;
 begin
-  if exists (select 1 from public.members
-              where email = lower(event -> 'user' ->> 'email') and active) then
-    return '{}'::jsonb;
-  end if;
-  return jsonb_build_object('error', jsonb_build_object(
-    'http_code', 403,
-    'message', 'このGoogleアカウントはまだ許可されていません。秋雨さんかしのさんに連絡してね。'));
+  if not is_admin() then raise exception '承認できるのは管理者だけ'; end if;
+  select * into r from access_requests where id = p_id for update;
+  if not found then raise exception 'リクエストが見つからない'; end if;
+  insert into members (email, display_name, role) values (r.email, r.display_name, 'member')
+  on conflict (email) do update set active = true;
+  update access_requests set status = 'approved', decided_at = now(), decided_by = current_member_id() where id = p_id;
 end $$;
-grant  execute on function hook_allow_only_members to supabase_auth_admin;
-revoke execute on function hook_allow_only_members from authenticated, anon, public;
-grant  select on public.members to supabase_auth_admin;
+
+create or replace function reject_access_request(p_id bigint) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if not is_admin() then raise exception '見送りにできるのは管理者だけ'; end if;
+  update access_requests set status = 'rejected', decided_at = now(), decided_by = current_member_id()
+   where id = p_id and status = 'pending';
+  if not found then raise exception '承認待ちのリクエストが見つからない'; end if;
+end $$;
+
+revoke execute on function approve_access_request(bigint) from public, anon;
+revoke execute on function reject_access_request(bigint)  from public, anon;
+grant  execute on function approve_access_request(bigint) to authenticated;
+grant  execute on function reject_access_request(bigint)  to authenticated;
 
 -- 最初の管理者(メールは作るときに入れる。ここには書かない)
 -- insert into members (email, display_name, role) values ('<秋雨さんのGoogleメール>', '秋雨', 'admin');

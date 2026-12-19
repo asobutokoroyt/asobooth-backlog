@@ -26,13 +26,11 @@ async function start() {
   if (!session) return showLogin();
   const email = session.user.email?.toLowerCase();
   const { data: me } = await st.sb.from("members").select("*").eq("email", email).eq("active", true).maybeSingle();
-  if (!me) {
-    msg(`<h2>まだ許可されていません</h2><p>${esc(email)} はメンバーに登録されていません。秋雨さんかしのさんに連絡してね。</p><button id="out">ログアウト</button>`);
-    return ($("#out").onclick = logout);
-  }
+  if (!me) return showRequest(session.user);
   st.me = me;
-  $("#who").innerHTML = `${esc(me.display_name)} <button id="out">ログアウト</button>`;
+  $("#who").innerHTML = `${me.role === "admin" ? `<button id="reqs" hidden></button> ` : ""}${esc(me.display_name)} <button id="out">ログアウト</button>`;
   $("#out").onclick = logout;
+  if (me.role === "admin") loadRequests();
   const [{ data: members }, { data: boards }] = await Promise.all([
     st.sb.from("members").select("id,display_name,role,active").eq("active", true).order("display_name"),
     st.sb.from("boards").select("*").order("id"),
@@ -52,6 +50,57 @@ function showLogin() {
 }
 
 async function logout() { await st.sb.auth.signOut(); location.reload(); }
+
+async function showRequest(user) {
+  const email = user.email?.toLowerCase();
+  const { data: r } = await st.sb.from("access_requests").select("*").eq("email", email).maybeSingle();
+  const out = `<p><button id="out">ログアウト</button></p>`;
+  if (r?.status === "pending") {
+    msg(`<h2>リクエスト中</h2><p>${esc(email)} でアクセスをリクエストしました。管理者が承認すると使えるようになります。</p>${out}`);
+    return ($("#out").onclick = logout);
+  }
+  const again = !r ? "" : r.status === "rejected" ? "<p>前のリクエストは見送りになりました。もう一度出せます。</p>" : "<p>今はメンバーから外れています。もう一度リクエストできます。</p>";
+  msg(`<h2>アクセスをリクエスト</h2><p>${esc(email)} はまだメンバーではありません。</p>${again}
+    <form id="rq" style="display:grid;gap:10px;text-align:left">
+    <label>表示名<input name="display_name" required maxlength="40" value="${esc(r?.display_name || user.user_metadata?.full_name || "")}"></label>
+    <label>ひとこと(任意)<textarea name="message" rows="3" maxlength="300">${esc(r?.message || "")}</textarea></label>
+    <button class="pri">アクセスをリクエスト</button></form>${out}`);
+  $("#out").onclick = logout;
+  $("#rq").onsubmit = async (e) => {
+    e.preventDefault();
+    const f = Object.fromEntries(new FormData(e.target));
+    const { error } = r
+      ? await st.sb.from("access_requests").update({ ...f, status: "pending", decided_at: null, decided_by: null }).eq("id", r.id)
+      : await st.sb.from("access_requests").insert(f);
+    if (error) return alert("リクエストできませんでした: " + error.message);
+    showRequest(user);
+  };
+}
+
+async function loadRequests() {
+  const { data } = await st.sb.from("access_requests").select("*").eq("status", "pending").order("created_at");
+  const list = data || [];
+  const b = $("#reqs");
+  b.hidden = !list.length;
+  b.textContent = `参加リクエスト ${list.length}件`;
+  b.onclick = () => {
+    dlg.innerHTML = `<h2>参加リクエスト</h2>${list.map((r) => `<div class="card" style="cursor:default"><div><b>${esc(r.display_name)}</b> ${esc(r.email)}</div>
+      <div class="meta">${new Date(r.created_at).toLocaleString("ja-JP")}</div>${r.message ? `<p class="body">${esc(r.message)}</p>` : ""}
+      <div class="row"><button class="pri" data-ok="${r.id}">承認</button><button data-ng="${r.id}">見送り</button></div></div>`).join("") || "<p>承認待ちはありません。</p>"}
+      <div class="row"><button id="cl">閉じる</button></div>`;
+    const act = async (fn, id) => {
+      const { error } = await st.sb.rpc(fn, { p_id: Number(id) });
+      if (error) return alert("できませんでした: " + error.message);
+      st.members = (await st.sb.from("members").select("id,display_name,role,active").eq("active", true).order("display_name")).data || st.members;
+      await loadRequests();
+      $("#reqs").hidden ? dlg.close() : $("#reqs").onclick();
+    };
+    dlg.querySelectorAll("[data-ok]").forEach((x) => (x.onclick = () => act("approve_access_request", x.dataset.ok)));
+    dlg.querySelectorAll("[data-ng]").forEach((x) => (x.onclick = () => act("reject_access_request", x.dataset.ng)));
+    $("#cl").onclick = () => dlg.close();
+    if (!dlg.open) dlg.showModal();
+  };
+}
 
 function renderBoards() {
   $("#boards").innerHTML = st.boards.map((b) => `<button data-b="${b.id}" class="${b.id === st.board?.id ? "on" : ""}">${esc(b.name)}</button>`).join(" ");

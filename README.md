@@ -9,10 +9,19 @@
 
 ## 動かし方
 1. Supabase で `supabase/schema.sql` を SQL Editor で流す
-2. `members` に管理者2人(秋雨・しの)を role=admin で入れる
+2. `members` に管理者2人(秋雨・しの)を role=admin で入れる(SQLが要るのはここだけ)
 3. Supabase Auth で Google を有効化。URL Configuration の Site URL と Redirect URLs に GitHub Pages のURLを入れる
 4. `config.js` に Supabase の URL と anon キー(publishable key)を入れる。空欄だと画面は「設定待ち」
 5. GitHub Pages を main ブランチのルートで公開
+
+## メンバーの追加(SQL不要)
+1. 入りたい人がサイトに Google でログインし、表示名とひとことを書いて「アクセスをリクエスト」
+2. 管理者の画面の上に「参加リクエスト N件」が出るので、押して承認か見送り
+3. 承認されると次に開いたときから使える
+
+## DBを変えたとき
+- 新しく作るときは `supabase/schema.sql` だけを流す(最新の内容が入っている)
+- もう流してあるDBには `supabase/migrations/` の番号のファイルを順に1回ずつ流す
 
 ## 秘密の扱い(公開リポジトリ)
 - 入れていいのは Supabase の URL と anon キーだけ
