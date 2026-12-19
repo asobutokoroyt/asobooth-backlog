@@ -5,34 +5,62 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>あそぶーす バックログ</title>
 <style>
-:root{--bg:#f6f5f2;--card:#fff;--line:#ddd;--text:#222;--sub:#777;--accent:#e8743b;--warn:#d33}
-*{box-sizing:border-box}body{margin:0;font-family:system-ui,sans-serif;background:var(--bg);color:var(--text)}
-header{display:flex;gap:12px;align-items:center;padding:10px 16px;background:#222;color:#fff;flex-wrap:wrap}
-header h1{font-size:18px;margin:0 12px 0 0}header .sp{flex:1}
-button{cursor:pointer;border:1px solid var(--line);background:#fff;border-radius:6px;padding:6px 12px;font:inherit}
-button.pri{background:var(--accent);color:#fff;border-color:var(--accent)}button.on{background:var(--accent);color:#fff}
-nav{display:flex;gap:6px;padding:10px 16px}main{padding:0 16px 40px}
-.msg{max-width:520px;margin:60px auto;background:var(--card);padding:24px;border-radius:10px;text-align:center}
-form.f{max-width:560px;display:grid;gap:10px;background:var(--card);padding:16px;border-radius:10px}
-label{display:grid;gap:4px;font-size:13px;color:var(--sub)}input,select,textarea{font:inherit;padding:6px;border:1px solid var(--line);border-radius:6px}
-.cols{display:flex;gap:10px;overflow-x:auto;align-items:flex-start}
-.col{min-width:220px;flex:1;background:#ebe9e4;border-radius:8px;padding:8px}.col h3{font-size:14px;margin:4px 4px 8px}
-.card{background:var(--card);border-radius:6px;padding:8px;margin-bottom:8px;cursor:pointer;font-size:14px;box-shadow:0 1px 2px #0001}
-.meta{font-size:12px;color:var(--sub);margin-top:4px;display:flex;gap:6px;flex-wrap:wrap}.late{color:var(--warn);font-weight:bold}
-.gantt{overflow-x:auto;background:var(--card);border-radius:8px}.grow{display:flex;border-bottom:1px solid #eee;height:30px;align-items:center}
-.glabel{width:220px;min-width:220px;padding:0 8px;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;position:sticky;left:0;background:var(--card);z-index:1}
-.gtrack{position:relative;height:100%}.gbar{position:absolute;top:6px;height:18px;border-radius:4px;background:var(--accent);opacity:.85;cursor:pointer}
-.gbar.done{background:#8a8}.gbar.late{background:var(--warn)}.gtoday{position:absolute;top:0;bottom:0;width:2px;background:#36c}
-.gday{position:absolute;top:8px;font-size:10px;color:var(--sub)}
-dialog{max-width:640px;width:92%;border:none;border-radius:10px;padding:16px}dialog h2{margin-top:0;font-size:18px}
-.thread{max-height:240px;overflow-y:auto;border:1px solid #eee;border-radius:6px;padding:8px;margin:8px 0}
-.thread p{margin:0 0 8px;white-space:pre-wrap;font-size:14px}.thread b{font-size:12px;color:var(--sub)}
-.row{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:6px 0}.body{white-space:pre-wrap}
+:root{--bg:#f3f4f8;--card:#fff;--line:#e4e6ee;--text:#1d2030;--sub:#6b7085;--accent:#5b5bf6;--warn:#e5484d;--ok:#2fa36b;--r:14px;--sh:0 1px 2px #1d20300d,0 4px 14px #1d20300f}
+*{box-sizing:border-box}html{-webkit-text-size-adjust:100%}[hidden]{display:none!important}
+body{margin:0;font-family:system-ui,-apple-system,"Hiragino Sans","Hiragino Kaku Gothic ProN","Noto Sans JP",Meiryo,sans-serif;background:var(--bg);color:var(--text);line-height:1.5}
+body::before{content:"";display:block;height:4px;background:linear-gradient(90deg,#20A4F3,#FF3C9E,#FF8A1F,#9B5CFF,#86D63A,#FFD93D,#14D9A8)}
+header{position:sticky;top:0;z-index:5;display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 16px;background:#fffffff0;backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+header h1{font-size:17px;margin:0 8px 0 0;letter-spacing:.02em;white-space:nowrap}header .sp{flex:1}
+#boards,#tabs{display:inline-flex;gap:2px;background:#e9eaf2;padding:3px;border-radius:999px}
+#boards button,#tabs button{border:none;background:none;border-radius:999px;padding:6px 14px;color:var(--sub);font-weight:600}
+#boards button.on,#tabs button.on{background:#fff;color:var(--text);box-shadow:0 1px 3px #0002}
+#who{display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:14px}
+button{cursor:pointer;border:1px solid var(--line);background:#fff;color:var(--text);border-radius:999px;padding:7px 14px;font:inherit;font-size:14px;min-height:36px;transition:.15s}
+button:hover{border-color:#c9cce0}button.pri{background:var(--accent);color:#fff;border-color:var(--accent);font-weight:600}button.pri:hover{filter:brightness(1.08)}
+#reqs{background:#fff1f1;border-color:#ffc9c9;color:var(--warn);font-weight:700}
+nav{padding:12px 16px 4px}main{padding:8px 16px 48px;max-width:1400px;margin:0 auto}
+.msg{max-width:480px;margin:48px auto;background:var(--card);padding:28px 24px;border-radius:var(--r);box-shadow:var(--sh);text-align:center}
+.msg h2{margin-top:0}
+form.f{max-width:620px;display:grid;gap:14px;background:var(--card);padding:20px;border-radius:var(--r);box-shadow:var(--sh)}form.f h2{margin:0;font-size:18px}
+label{display:grid;gap:4px;font-size:13px;color:var(--sub);font-weight:600}
+input,select,textarea{font:inherit;font-size:15px;color:var(--text);padding:9px 10px;border:1px solid var(--line);border-radius:10px;background:#fff;min-width:0}
+input:focus,select:focus,textarea:focus{outline:2px solid #5b5bf633;border-color:var(--accent)}
+.cols{display:flex;gap:12px;overflow-x:auto;align-items:flex-start;padding-bottom:8px;scroll-snap-type:x mandatory}
+.col{min-width:240px;flex:1;background:#e9eaf2;border-radius:var(--r);padding:10px;scroll-snap-align:start}
+.col h3{font-size:13px;margin:2px 4px 10px;color:var(--sub);display:flex;justify-content:space-between}
+.card{background:var(--card);border-radius:12px;padding:10px 12px;margin-bottom:8px;cursor:pointer;font-size:14px;font-weight:600;box-shadow:var(--sh);border-left:5px solid #c9cce0;transition:transform .1s}
+.card:hover{transform:translateY(-1px)}
+.meta{font-size:12px;color:var(--sub);margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;align-items:center;font-weight:400}.late{color:var(--warn);font-weight:700}
+.chip{display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:700;line-height:1.5;white-space:nowrap}
+.picks{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}.pick{display:inline-flex;align-items:center;gap:4px;cursor:pointer;padding:4px 8px 4px 6px;border:1px solid var(--line);border-radius:999px;background:#fff}
+.pick input{width:18px;height:18px;margin:0;accent-color:var(--accent)}.pick:has(input:checked){border-color:var(--accent);background:#f0f0ff}
+.gantt{overflow-x:auto;background:var(--card);border-radius:var(--r);box-shadow:var(--sh)}.grow{display:flex;border-bottom:1px solid #f0f1f5;min-height:38px;align-items:stretch}
+.glabel{width:240px;min-width:240px;padding:6px 10px;font-size:13px;font-weight:600;position:sticky;left:0;background:var(--card);z-index:1;border-right:1px solid var(--line);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.gtrack{position:relative;min-height:38px}.gbar{position:absolute;top:11px;height:16px;border-radius:999px;background:linear-gradient(90deg,#5b5bf655,var(--accent));cursor:pointer}
+.gbar.done{background:linear-gradient(90deg,#2fa36b44,var(--ok))}.gbar.late{background:linear-gradient(90deg,#e5484d44,var(--warn))}
+.gtoday{position:absolute;top:0;bottom:0;width:2px;background:#ff8a1f}.gday{position:absolute;top:10px;font-size:11px;color:var(--sub)}
+.gdue{position:absolute;top:9px;font-size:13px;color:var(--text)}
+dialog{max-width:680px;width:calc(100% - 24px);border:none;border-radius:18px;padding:20px;box-shadow:0 20px 60px #0004;max-height:90vh;overflow:auto}
+dialog::backdrop{background:#1d203066;backdrop-filter:blur(2px)}dialog h2{margin-top:0;font-size:19px}dialog h3{font-size:14px;color:var(--sub);margin:18px 0 6px}
+dialog .card{cursor:default;font-weight:400}
+.thread{max-height:260px;overflow-y:auto;background:#f7f8fb;border-radius:12px;padding:10px;margin:8px 0}
+.thread p{margin:0 0 10px;white-space:pre-wrap;font-size:14px}.thread b{font-size:12px;color:var(--sub);font-weight:600}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}.body{white-space:pre-wrap}
+a{color:var(--accent)}details{margin-top:14px;font-size:13px}
+@media (max-width:640px){
+ header{padding:8px 12px;gap:8px}header h1{font-size:15px;width:100%}header .sp{display:none}#who{width:100%;justify-content:flex-end}
+ #boards{width:100%}#boards button{flex:1}nav{padding:10px 12px 0}#tabs{width:100%}#tabs button{flex:1;padding:7px 6px;font-size:13px}
+ main{padding:8px 12px 40px}.col{min-width:82vw}
+ .glabel{width:150px;min-width:150px;font-size:12px}
+ input,select,textarea{font-size:16px}form.f{padding:16px}
+ dialog{width:100%;max-width:none;margin:auto 0 0;border-radius:18px 18px 0 0;max-height:92vh}
+ .row input:not([type=checkbox]):not([type=color]),.row select,.row textarea{flex:1 1 100%}
+}
 </style>
 </head>
 <body>
 <header><h1>あそぶーす バックログ</h1><span id="boards"></span><span class="sp"></span><span id="who"></span></header>
-<nav id="tabs" hidden><button data-tab="new">① イシューを立てる</button><button data-tab="list">② 一覧</button><button data-tab="gantt">③ ガントチャート</button></nav>
+<nav><span id="tabs" hidden><button data-tab="new">① 立てる</button><button data-tab="list">② 一覧</button><button data-tab="gantt">③ ガント</button></span></nav>
 <main id="main"></main>
 <dialog id="dlg"></dialog>
 <script type="module" src="app.js"></script>

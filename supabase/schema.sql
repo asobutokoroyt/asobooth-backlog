@@ -3,7 +3,7 @@
 -- ※APIキー・パスワード・DiscordのWebhook URLはこのファイルにもリポジトリにも書かない。
 -- ※このファイルは公開リポジトリに置く前提。メールアドレスや本物のデータも書かない。
 -- ※ログインしていない人(anon)はどのテーブルも読めない。読めるのは members に載ったログイン済みの人だけ。
--- ※流したあとの変更は supabase/migrations/ の番号順。新しく作るときはこのファイルだけでよい(002まで反映済み)。
+-- ※流したあとの変更は supabase/migrations/ の番号順。新しく作るときはこのファイルだけでよい(003まで反映済み)。
 
 -- =========================================================
 -- 0. 種類
@@ -72,6 +72,29 @@ insert into boards (slug, name, requires_approval, notify_days_before) values
   ('production', '制作管理', true,  7);
 
 -- =========================================================
+-- 2b. 担当者(ログインとは別。名前と色。管理者が画面で変えられる)
+-- =========================================================
+create table assignees (
+  id              bigint generated always as identity primary key,
+  name            text not null unique check (length(name) between 1 and 20),
+  color           text not null check (color ~ '^#[0-9A-Fa-f]{6}$'),
+  sort_order      int not null default 0,
+  member_id       uuid references members(id),
+  discord_user_id text check (discord_user_id ~ '^[0-9]{17,20}$'),
+  active          boolean not null default true,
+  created_at      timestamptz not null default now()
+);
+
+insert into assignees (name, color, sort_order) values
+  ('ファジくぼ', '#20A4F3', 1),
+  ('ぷろちる',   '#FF3C9E', 2),
+  ('木炭',       '#FF8A1F', 3),
+  ('ありー',     '#9B5CFF', 4),
+  ('秋雨夏',     '#86D63A', 5),
+  ('しの',       '#FFD93D', 6),
+  ('月津',       '#14D9A8', 7);
+
+-- =========================================================
 -- 3. イシュー(依頼・宿題・制作タスク)
 -- =========================================================
 create table issues (
@@ -82,8 +105,10 @@ create table issues (
   status       issue_status not null default 'todo',
   priority     text not null default 'mid' check (priority in ('high', 'mid', 'low')),
   requester_id uuid references members(id),   -- 出した人(AIが出したときはnull)
-  assignee_id  uuid references members(id),   -- 担当者(「〇〇の宿題 to 誰々」の誰々)
-  start_date   date,                          -- ガントチャートの開始
+  assignee_id  uuid references members(id),   -- 旧: 使わない(担当は assignee_ids)
+  assignee_ids bigint[] not null default '{}', -- 担当者(assignees.id、複数)
+  assign_all   boolean not null default false, -- 「全員」
+  start_date   date,                          -- 旧: 使わない(期限だけにした)
   due_date     date,                          -- 期限(ガントの終わり・Discord通知に使う)
   kikaku_id    text check (kikaku_id ~ '^[0-9]{4}$'), -- 企画の4桁ID(あれば)
   created_by   actor_kind not null default 'human',
@@ -93,6 +118,7 @@ create table issues (
 );
 create index on issues (board_id, status);
 create index on issues (due_date);
+create index on issues using gin (assignee_ids);
 
 -- 承認(制作ボードだけ使う)
 create table approvals (
@@ -180,10 +206,9 @@ begin new.updated_at := now(); return new; end $$;
 create trigger issues_touch before update on issues
   for each row execute function touch_updated_at();
 
--- 4-3. メンバーが動かせる範囲のガード(管理者とAI用の入口は通す)
+-- 4-3. メンバーが動かせる範囲のガード(承認・見送りは管理者だけ)
 create or replace function guard_issue_update() returns trigger
 language plpgsql security definer set search_path = public as $$
-declare me uuid := current_member_id();
 begin
   if auth.role() = 'service_role' or is_admin() then
     return new;
@@ -193,18 +218,28 @@ begin
      or new.created_by <> old.created_by then
     raise exception 'この項目は管理者だけが変えられます';
   end if;
-  if new.status <> old.status then
-    if old.status in ('requested', 'rejected') or new.status in ('requested', 'rejected') then
-      raise exception '承認・見送りは管理者だけが動かせます';
-    end if;
-    if old.assignee_id is distinct from me then
-      raise exception '進み具合は担当者だけが変えられます';
-    end if;
+  if new.status <> old.status
+     and (old.status in ('requested', 'rejected') or new.status in ('requested', 'rejected')) then
+    raise exception '承認・見送りは管理者だけが動かせます';
   end if;
   return new;
 end $$;
+
 create trigger issues_guard before update on issues
   for each row execute function guard_issue_update();
+
+-- 4-3b. 担当者のチェック
+create or replace function check_assignees() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  new.assignee_ids := coalesce((select array_agg(distinct x order by x) from unnest(new.assignee_ids) x), '{}');
+  if exists (select 1 from unnest(new.assignee_ids) x where not exists (select 1 from assignees a where a.id = x)) then
+    raise exception '担当者が見つからない';
+  end if;
+  return new;
+end $$;
+create trigger issues_check_assignees before insert or update of assignee_ids on issues
+  for each row execute function check_assignees();
 
 -- 4-4. ステータスの記録
 create or replace function log_status_change() returns trigger
@@ -288,8 +323,7 @@ create policy boards_admin  on boards for all    using (is_admin()) with check (
 create policy issues_select on issues for select using (is_member());
 create policy issues_insert on issues for insert
   with check (is_member() and requester_id = current_member_id() and created_by = 'human');
-create policy issues_update on issues for update
-  using (is_admin() or requester_id = current_member_id() or assignee_id = current_member_id());
+create policy issues_update on issues for update using (is_member());
 create policy issues_delete on issues for delete using (is_admin());
 
 -- 承認: 管理者が自分の名前でだけ押せる
@@ -315,6 +349,11 @@ create policy deliverables_delete on deliverables for delete using (is_admin());
 -- 記録は見るだけ(書くのはトリガーと通知処理)
 create policy status_history_select   on status_history   for select using (is_member());
 create policy notification_log_select on notification_log for select using (is_member());
+
+-- 担当者: 見るのはメンバー、変えるのは管理者
+alter table assignees enable row level security;
+create policy assignees_select on assignees for select using (is_member());
+create policy assignees_admin  on assignees for all using (is_admin()) with check (is_admin());
 
 -- 通知の文面: 見るのはメンバー、直すのは管理者
 alter table notify_templates enable row level security;
@@ -342,20 +381,23 @@ with t as (
 )
 select
   t.id as issue_id, t.board_slug, t.board_name, t.title, t.due_date, t.days_left,
-  m.display_name as assignee_name,
-  m.discord_user_id,
+  t.assign_all,
+  (select string_agg(a.name, '・' order by a.sort_order) from assignees a
+    where a.active and (t.assign_all or a.id = any (t.assignee_ids))) as assignee_names,
+  (select array_agg(a.discord_user_id order by a.sort_order) from assignees a
+    where a.active and a.discord_user_id is not null and (t.assign_all or a.id = any (t.assignee_ids))) as discord_user_ids,
   case when t.days_left >= 1 then 'countdown' else 'overdue' end as kind,
   nt.template
 from t
-left join members m           on m.id = t.assignee_id
 left join notify_templates nt on nt.days_left = case when t.days_left >= 1 then t.days_left else -1 end
-where t.days_left <= t.notify_days_before        -- 7日前から
-  and (t.days_left >= 1 or t.notify_after_due)  -- 【未決・仮】期限後も出すかはボードの notify_after_due で切り替え
+where t.days_left <= t.notify_days_before
+  and (t.days_left >= 1 or t.notify_after_due)
   and not exists (
     select 1 from notification_log n
      where n.issue_id = t.id and n.due_date = t.due_date and n.days_left = t.days_left
-       and n.sent_at >= now() - interval '20 hours'  -- 期限後の通知は毎日1回
+       and n.sent_at >= now() - interval '20 hours'
   );
+
 
 -- 文面の初期値(案)。{mention} は <@数字ID> に置き換えて送る
 insert into notify_templates (days_left, template) values
@@ -390,19 +432,20 @@ $$;
 
 create or replace function ai_add_issue(
   p_actor text, p_board text, p_title text, p_body text default '',
-  p_assignee_email text default null, p_start date default null, p_due date default null
+  p_assignee_names text[] default '{}', p_due date default null
 ) returns bigint
 language plpgsql security definer set search_path = public as $$
 declare new_id bigint;
 begin
   if p_actor not in ('claude', 'chatgpt') then raise exception 'p_actor は claude か chatgpt'; end if;
   perform set_config('app.actor', p_actor, true);
-  insert into issues (board_id, title, body, assignee_id, start_date, due_date, created_by)
+  insert into issues (board_id, title, body, assignee_ids, assign_all, due_date, created_by)
   values (
     (select id from boards where slug = p_board),
     p_title, p_body,
-    (select id from members where email = lower(p_assignee_email) and active),
-    p_start, p_due, p_actor::actor_kind
+    coalesce((select array_agg(id) from assignees where name = any (p_assignee_names) and name <> '全員'), '{}'),
+    '全員' = any (p_assignee_names),
+    p_due, p_actor::actor_kind
   )
   returning id into new_id;
   return new_id;
@@ -446,12 +489,12 @@ begin
 end $$;
 
 revoke execute on function ai_list_open(text)                                       from public, anon, authenticated;
-revoke execute on function ai_add_issue(text, text, text, text, text, date, date)   from public, anon, authenticated;
+revoke execute on function ai_add_issue(text, text, text, text, text[], date)       from public, anon, authenticated;
 revoke execute on function ai_set_progress(text, bigint, issue_status, text)        from public, anon, authenticated;
 revoke execute on function ai_post_comment(text, bigint, text)                      from public, anon, authenticated;
 revoke execute on function ai_add_deliverable(text, bigint, text, text, text)       from public, anon, authenticated;
 grant  execute on function ai_list_open(text)                                       to service_role;
-grant  execute on function ai_add_issue(text, text, text, text, text, date, date)   to service_role;
+grant  execute on function ai_add_issue(text, text, text, text, text[], date)       to service_role;
 grant  execute on function ai_set_progress(text, bigint, issue_status, text)        to service_role;
 grant  execute on function ai_post_comment(text, bigint, text)                      to service_role;
 grant  execute on function ai_add_deliverable(text, bigint, text, text, text)       to service_role;
@@ -496,8 +539,8 @@ language plpgsql security definer set search_path = public as $$
 declare r access_requests;
 begin
   if not is_admin() then raise exception '承認できるのは管理者だけ'; end if;
-  select * into r from access_requests where id = p_id for update;
-  if not found then raise exception 'リクエストが見つからない'; end if;
+  select * into r from access_requests where id = p_id and status = 'pending' for update;
+  if not found then raise exception '承認待ちのリクエストが見つからない'; end if;
   insert into members (email, display_name, role) values (r.email, r.display_name, 'member')
   on conflict (email) do update set active = true;
   update access_requests set status = 'approved', decided_at = now(), decided_by = current_member_id() where id = p_id;

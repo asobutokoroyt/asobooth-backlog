@@ -6,7 +6,7 @@ const dlg = $("#dlg");
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const ST = { requested: "承認待ち", todo: "未着手", in_progress: "進行中", review: "確認待ち", done: "完了", on_hold: "保留", rejected: "見送り" };
 const PR = { high: "高", mid: "中", low: "低" };
-const st = { sb: null, me: null, members: [], boards: [], board: null, issues: [], approvals: [], tab: "list" };
+const st = { sb: null, me: null, members: [], assignees: [], boards: [], board: null, issues: [], approvals: [], tab: "list" };
 
 const today = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; };
 const toDate = (s) => (s ? new Date(s + "T00:00:00") : null);
@@ -14,6 +14,19 @@ const daysLeft = (s) => (s ? Math.round((toDate(s) - today()) / 864e5) : null);
 const name = (id) => st.members.find((m) => m.id === id)?.display_name || "";
 const label = (s) => (s === "done" && st.board?.slug === "production" ? "公開済み" : ST[s]);
 const isAdmin = () => st.me?.role === "admin";
+const fg = (hex) => { const n = parseInt(hex.slice(1), 16); return ((n >> 16) * 299 + ((n >> 8) & 255) * 587 + (n & 255) * 114) / 1000 > 150 ? "#222" : "#fff"; };
+const chip = (n, c) => `<span class="chip" style="background:${esc(c)};color:${fg(c)}">${esc(n)}</span>`;
+const chips = (i) => i.assign_all ? chip("全員", "#444444") : st.assignees.filter((a) => i.assignee_ids?.includes(a.id)).map((a) => chip(a.name, a.color)).join("") || "";
+const edge = (i) => i.assign_all ? "#444444" : st.assignees.find((a) => i.assignee_ids?.includes(a.id))?.color || "#c9cce0";
+const assigneeText = (i) => i.assign_all ? "全員" : st.assignees.filter((a) => i.assignee_ids?.includes(a.id)).map((a) => a.name).join("・");
+function picker(ids = [], all = false) {
+  return `<div class="picks"><label class="pick"><input type="checkbox" value="all" ${all ? "checked" : ""}>${chip("全員", "#444444")}</label>${st.assignees.filter((a) => a.active || ids.includes(a.id)).map((a) =>
+    `<label class="pick"><input type="checkbox" value="${a.id}" ${ids.includes(a.id) ? "checked" : ""}>${chip(a.name, a.color)}</label>`).join("")}</div>`;
+}
+function readPicker(root) {
+  const v = [...root.querySelectorAll(".picks input:checked")].map((x) => x.value);
+  return v.includes("all") ? { assign_all: true, assignee_ids: [] } : { assign_all: false, assignee_ids: v.map(Number) };
+}
 const statuses = () => (st.board?.requires_approval ? Object.keys(ST) : Object.keys(ST).filter((s) => s !== "requested"));
 
 function msg(html) { main.innerHTML = `<div class="msg">${html}</div>`; }
@@ -28,12 +41,14 @@ async function start() {
   const { data: me } = await st.sb.from("members").select("*").eq("email", email).eq("active", true).maybeSingle();
   if (!me) return showRequest(session.user);
   st.me = me;
-  $("#who").innerHTML = `${me.role === "admin" ? `<button id="reqs" hidden></button> ` : ""}${esc(me.display_name)} <button id="out">ログアウト</button>`;
+  $("#who").innerHTML = `${me.role === "admin" ? `<button id="reqs" hidden></button> <button id="asg">担当者の色</button> ` : ""}${esc(me.display_name)} <button id="out">ログアウト</button>`;
   $("#out").onclick = logout;
+  if (me.role === "admin") $("#asg").onclick = editAssignees;
   if (me.role === "admin") loadRequests();
   const [{ data: members }, { data: boards }] = await Promise.all([
     st.sb.from("members").select("id,display_name,role,active").eq("active", true).order("display_name"),
     st.sb.from("boards").select("*").order("id"),
+    loadAssignees(),
   ]);
   st.members = members || [];
   st.boards = boards || [];
@@ -50,6 +65,33 @@ function showLogin() {
 }
 
 async function logout() { await st.sb.auth.signOut(); location.reload(); }
+
+async function loadAssignees() {
+  st.assignees = (await st.sb.from("assignees").select("*").order("sort_order").order("id")).data || [];
+}
+
+function editAssignees() {
+  dlg.innerHTML = `<h2>担当者の名前と色</h2>${st.assignees.map((a) => `<div class="row" data-a="${a.id}">
+    <input class="n" value="${esc(a.name)}" maxlength="20" size="10"><input class="c" type="color" value="${esc(a.color)}">
+    <label><input class="v" type="checkbox" ${a.active ? "checked" : ""}>使う</label>${chip(a.name, a.color)}</div>`).join("")}
+    <div class="row"><input id="nn" placeholder="新しい担当者" maxlength="20" size="10"><input id="nc" type="color" value="#888888"><button id="nadd">追加</button></div>
+    <div class="row"><button class="pri" id="asave">保存</button><button id="cl">閉じる</button></div>`;
+  $("#cl").onclick = () => dlg.close();
+  $("#nadd").onclick = async () => {
+    if (!$("#nn").value.trim()) return;
+    const { error } = await st.sb.from("assignees").insert({ name: $("#nn").value.trim(), color: $("#nc").value, sort_order: st.assignees.length + 1 });
+    if (error) return alert("追加できませんでした: " + error.message);
+    await loadAssignees(); editAssignees();
+  };
+  $("#asave").onclick = async () => {
+    for (const r of dlg.querySelectorAll("[data-a]")) {
+      const { error } = await st.sb.from("assignees").update({ name: r.querySelector(".n").value.trim(), color: r.querySelector(".c").value, active: r.querySelector(".v").checked }).eq("id", Number(r.dataset.a));
+      if (error) return alert("保存できませんでした: " + error.message);
+    }
+    await loadAssignees(); dlg.close(); render();
+  };
+  if (!dlg.open) dlg.showModal();
+}
 
 async function showRequest(user) {
   const email = user.email?.toLowerCase();
@@ -129,18 +171,14 @@ function render() {
   ({ new: renderNew, list: renderList, gantt: renderGantt })[st.tab]();
 }
 
-function memberOptions(sel) {
-  return `<option value="">(なし)</option>` + st.members.map((m) => `<option value="${m.id}" ${m.id === sel ? "selected" : ""}>${esc(m.display_name)}</option>`).join("");
-}
-
 function renderNew() {
   const hw = st.board.slug === "homework";
   main.innerHTML = `<form class="f" id="nf">
     <h2>${esc(st.board.name)}にイシューを立てる</h2>
     <label>タイトル<input name="title" required maxlength="120" placeholder="${hw ? "〇〇の宿題" : "作ってほしいもの"}"></label>
     <label>内容<textarea name="body" rows="5"></textarea></label>
-    <label>担当者${hw ? "(必須)" : ""}<select name="assignee_id" ${hw ? "required" : ""}>${memberOptions(null)}</select></label>
-    <div class="row"><label>開始日<input type="date" name="start_date"></label><label>期限<input type="date" name="due_date" ${hw ? "required" : ""}></label>
+    <div><div class="meta">担当者(複数えらべる)</div>${picker()}</div>
+    <div class="row"><label>期限<input type="date" name="due_date" ${hw ? "required" : ""}></label>
     <label>優先度<select name="priority"><option value="mid">中</option><option value="high">高</option><option value="low">低</option></select></label>
     <label>企画ID(4桁)<input name="kikaku_id" pattern="[0-9]{4}" size="6"></label></div>
     ${st.board.requires_approval ? "<p>出したあと、秋雨さんとしのさんの承認で動き出します。</p>" : ""}
@@ -148,8 +186,10 @@ function renderNew() {
   $("#nf").onsubmit = async (e) => {
     e.preventDefault();
     const f = Object.fromEntries(new FormData(e.target));
-    for (const k of ["assignee_id", "start_date", "due_date", "kikaku_id"]) if (!f[k]) f[k] = null;
-    const { error } = await st.sb.from("issues").insert({ ...f, board_id: st.board.id, requester_id: st.me.id });
+    for (const k of ["due_date", "kikaku_id"]) if (!f[k]) f[k] = null;
+    const a = readPicker(e.target);
+    if (!a.assign_all && !a.assignee_ids.length) return alert("担当者を1人以上えらんでね");
+    const { error } = await st.sb.from("issues").insert({ ...f, ...a, board_id: st.board.id, requester_id: st.me.id });
     if (error) return alert("立てられませんでした: " + error.message);
     st.tab = "list";
     await load();
@@ -172,25 +212,25 @@ function approvalMarks(i) {
 
 function renderList() {
   const mine = localStorage.getItem("mine") === "1";
-  const list = st.issues.filter((i) => !mine || i.assignee_id === st.me.id || i.requester_id === st.me.id);
+  const myIds = st.assignees.filter((a) => a.member_id === st.me.id).map((a) => a.id);
+  const list = st.issues.filter((i) => !mine || i.requester_id === st.me.id || i.assign_all || i.assignee_ids?.some((x) => myIds.includes(x)));
   main.innerHTML = `<div class="row"><label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="mine" ${mine ? "checked" : ""}>自分のだけ</label></div>
-    <div class="cols">${statuses().map((s) => `<div class="col"><h3>${label(s)}(${list.filter((i) => i.status === s).length})</h3>
-    ${list.filter((i) => i.status === s).map((i) => `<div class="card" data-id="${i.id}"><div>${esc(i.title)}</div>
-    <div class="meta"><span>${esc(name(i.assignee_id) || "担当なし")}</span>${dueBadge(i)}<span>${PR[i.priority]}</span></div>
+    <div class="cols">${statuses().map((s) => `<div class="col"><h3><span>${label(s)}</span><span>${list.filter((i) => i.status === s).length}</span></h3>
+    ${list.filter((i) => i.status === s).map((i) => `<div class="card" data-id="${i.id}" style="border-left-color:${esc(edge(i))}"><div>${esc(i.title)}</div>
+    <div class="meta">${chips(i)}${dueBadge(i)}<span>${PR[i.priority]}</span></div>
     <div class="meta">${approvalMarks(i)}</div></div>`).join("")}</div>`).join("")}</div>`;
   $("#mine").onchange = (e) => { localStorage.setItem("mine", e.target.checked ? "1" : "0"); renderList(); };
   main.querySelectorAll(".card").forEach((c) => (c.onclick = () => openDetail(Number(c.dataset.id))));
 }
 
 function renderGantt() {
-  const items = st.issues.filter((i) => i.due_date && i.status !== "rejected")
-    .sort((a, b) => name(a.assignee_id).localeCompare(name(b.assignee_id)) || a.due_date.localeCompare(b.due_date));
+  const items = st.issues.filter((i) => i.due_date && i.status !== "rejected").sort((a, b) => a.due_date.localeCompare(b.due_date) || a.id - b.id);
   if (!items.length) return (main.innerHTML = `<div class="msg">期限の入ったイシューがまだありません。</div>`);
   const W = 28;
   const t0 = today();
-  const startOf = (i) => toDate(i.start_date) || toDate(i.created_at.slice(0, 10));
-  let from = new Date(Math.min(t0 - 3 * 864e5, ...items.map((i) => startOf(i))));
-  let to = new Date(Math.max(t0.getTime() + 14 * 864e5, ...items.map((i) => toDate(i.due_date))));
+  const made = (i) => toDate(i.created_at.slice(0, 10));
+  const from = new Date(Math.min(t0 - 3 * 864e5, ...items.map((i) => Math.min(made(i), toDate(i.due_date)))));
+  const to = new Date(Math.max(t0.getTime() + 14 * 864e5, ...items.map((i) => toDate(i.due_date))));
   const days = Math.round((to - from) / 864e5) + 1;
   const x = (d) => Math.round((d - from) / 864e5) * W;
   let head = "";
@@ -198,13 +238,13 @@ function renderGantt() {
     const d = new Date(from.getTime() + k * 864e5);
     if (d.getDate() === 1 || k === 0 || d.getDay() === 1) head += `<span class="gday" style="left:${k * W}px">${d.getMonth() + 1}/${d.getDate()}</span>`;
   }
-  const today_ = `<div class="gtoday" style="left:${x(t0)}px"></div>`;
-  main.innerHTML = `<div class="gantt"><div class="grow"><div class="glabel"><b>担当 / イシュー</b></div><div class="gtrack" style="width:${days * W}px">${head}${today_}</div></div>
+  const line = `<div class="gtoday" style="left:${x(t0)}px"></div>`;
+  main.innerHTML = `<div class="gantt"><div class="grow"><div class="glabel"><b>イシュー / 担当</b></div><div class="gtrack" style="width:${days * W}px">${head}${line}</div></div>
     ${items.map((i) => {
-      const s = startOf(i), e = toDate(i.due_date);
+      const s = Math.min(made(i), toDate(i.due_date)), e = toDate(i.due_date);
       const cls = i.status === "done" ? "done" : daysLeft(i.due_date) < 0 ? "late" : "";
-      return `<div class="grow"><div class="glabel" title="${esc(i.title)}">${esc(name(i.assignee_id) || "担当なし")} / ${esc(i.title)}</div>
-      <div class="gtrack" style="width:${days * W}px">${today_}<div class="gbar ${cls}" data-id="${i.id}" title="${esc(label(i.status))}" style="left:${x(s)}px;width:${Math.max(W, x(e) - x(s) + W)}px"></div></div></div>`;
+      return `<div class="grow"><div class="glabel" title="${esc(i.title)} / ${esc(assigneeText(i))}">${esc(i.title)} ${chips(i)}</div>
+      <div class="gtrack" style="width:${days * W}px">${line}<div class="gbar ${cls}" data-id="${i.id}" title="期限 ${esc(i.due_date)} / ${esc(label(i.status))}" style="left:${x(s)}px;width:${x(e) - x(s) + W}px"></div><div class="gdue" style="left:${x(e) + W - 6}px">◆</div></div></div>`;
     }).join("")}</div>`;
   main.querySelectorAll(".gbar").forEach((b) => (b.onclick = () => openDetail(Number(b.dataset.id))));
 }
@@ -216,16 +256,16 @@ async function openDetail(id) {
     st.sb.from("deliverables").select("*").eq("issue_id", id).order("created_at"),
     st.sb.from("status_history").select("*").eq("issue_id", id).order("changed_at"),
   ]);
-  const canMove = isAdmin() || (i.assignee_id === st.me.id && !["requested", "rejected"].includes(i.status));
+  const canMove = isAdmin() || !["requested", "rejected"].includes(i.status);
   const moveTo = statuses().filter((s) => isAdmin() || !["requested", "rejected"].includes(s));
   const who = (x) => (x.author_kind === "human" ? name(x.author_id) : x.author_kind === "claude" ? "Claude" : "ChatGPT");
   dlg.innerHTML = `<h2>${esc(i.title)}</h2>
-    <div class="meta"><span>${label(i.status)}</span><span>担当 ${esc(name(i.assignee_id) || "なし")}</span><span>出した人 ${esc(name(i.requester_id) || i.created_by)}</span>${dueBadge(i)}</div>
+    <div class="meta"><span>${label(i.status)}</span><span>担当 ${chips(i)}</span><span>出した人 ${esc(name(i.requester_id) || i.created_by)}</span>${dueBadge(i)}</div>
     <p class="body">${esc(i.body)}</p>
     <div class="row">${approvalMarks(i)}</div>
     ${isAdmin() && i.status === "requested" ? `<div class="row"><button class="pri" data-a="approve">承認</button><button data-a="reject">見送り</button></div>` : ""}
     ${canMove ? `<div class="row">ステータス <select id="mv">${moveTo.map((s) => `<option value="${s}" ${s === i.status ? "selected" : ""}>${label(s)}</option>`).join("")}</select>
-      担当 <select id="as">${memberOptions(i.assignee_id)}</select> 期限 <input type="date" id="du" value="${i.due_date || ""}"><button id="sv">保存</button></div>` : ""}
+      期限 <input type="date" id="du" value="${i.due_date || ""}"></div><div class="row" id="asw">担当 ${picker(i.assignee_ids || [], i.assign_all)}</div><div class="row"><button id="sv">保存</button></div>` : ""}
     <h3>制作物</h3>${(d.data || []).map((x) => `<div><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.label)}</a></div>`).join("") || "<div class=meta>まだありません</div>"}
     <div class="row"><input id="dl" placeholder="名前"><input id="du2" placeholder="https://..." type="url"><button id="dadd">追加</button></div>
     <h3>スレッド</h3><div class="thread">${(c.data || []).map((x) => `<p><b>${esc(who(x))} ${new Date(x.created_at).toLocaleString("ja-JP")}</b><br>${esc(x.body)}</p>`).join("") || "<div class=meta>まだありません</div>"}</div>
@@ -234,7 +274,11 @@ async function openDetail(id) {
     <div class="row"><span class="sp" style="flex:1"></span><button id="cl">閉じる</button></div>`;
   const run = async (p) => { const { error } = await p; if (error) return alert("できませんでした: " + error.message); await load(); await openDetail(id); };
   dlg.querySelectorAll("[data-a]").forEach((b) => (b.onclick = () => run(st.sb.from("approvals").upsert({ issue_id: id, approver_id: st.me.id, decision: b.dataset.a }))));
-  if (canMove) $("#sv").onclick = () => run(st.sb.from("issues").update({ status: $("#mv").value, assignee_id: $("#as").value || null, due_date: $("#du").value || null }).eq("id", id));
+  if (canMove) $("#sv").onclick = () => {
+    const a = readPicker($("#asw"));
+    if (!a.assign_all && !a.assignee_ids.length) return alert("担当者を1人以上えらんでね");
+    run(st.sb.from("issues").update({ status: $("#mv").value, ...a, due_date: $("#du").value || null }).eq("id", id));
+  };
   $("#dadd").onclick = () => $("#dl").value && $("#du2").value && run(st.sb.from("deliverables").insert({ issue_id: id, label: $("#dl").value, url: $("#du2").value }));
   $("#cadd").onclick = () => $("#cm").value.trim() && run(st.sb.from("comments").insert({ issue_id: id, author_id: st.me.id, body: $("#cm").value.trim() }));
   $("#cl").onclick = () => dlg.close();

@@ -5,7 +5,8 @@
 - 画面: このリポジトリの静的サイト(GitHub Pages)。`index.html` / `app.js` / `config.js`
 - データ・ログイン: Supabase(Googleログイン)。中身はログインした許可メンバーしか読めない(RLS)
 - タブ: ① イシューを立てる ② 一覧 ③ ガントチャート。カードを押すと詳細・承認・スレッド・制作物
-- 設計: `docs/design.md` / DB: `supabase/schema.sql` / 進み具合: `CLAUDE.md`
+- 担当者は7人+「全員」から複数選べて、名前は各自の色。色は管理者が「担当者の色」で変えられる。日付は期限だけ
+- 設計: `docs/design.md` / DB: `supabase/schema.sql` / 引き継ぎメモ(AI共通): `AGENTS.md`
 
 ## 動かし方
 1. Supabase で `supabase/schema.sql` を SQL Editor で流す

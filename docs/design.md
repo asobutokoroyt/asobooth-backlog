@@ -1,8 +1,11 @@
-# あそぶーす バックログ 設計案 v1(たたき台)
+# あそぶーす バックログ 設計
 
-作成: 2026-12-16 / v2(12/19): メンバー追加を「アクセスのリクエスト → 管理者がサイトで承認」に変更(秋雨さん決定)。v1: 公開先を GitHub Pages(公開リポジトリ)+ Supabase に変更(秋雨さん決定 12/16)。秋雨さんが通話で話した内容と「連携ルール案 v2」の決定事項から。まだSupabaseにもリポジトリにも何も作っていない。SQLのたたき台は同じフォルダの `schema.sql`。
+最終更新: 2026-12-19。リポジトリ asobutokoroyt/asobooth-backlog(公開)、画面は GitHub Pages、データとログインは Supabase。今の状態と決まったことの要約は `AGENTS.md`。
 
-リポジトリ名は **仮置き**(秋雨さんが「asobusu」表記を避けて booth 系にしたい。候補: シートのタブ名で使っている `asobooth` に合わせて `asobooth-backlog` など)。この文書では「バックログのリポジトリ」と呼ぶ。
+変更の流れ:
+- 12/16 設計、公開先を GitHub Pages + Supabase に決定(秋雨さん)
+- 12/19 Supabase 作成、メンバー追加をリクエスト承認式に(002)
+- 12/19 担当者を7人+全員から色つき・複数選択に、開始日をなくして期限だけに、見た目をスマホ・PC両対応に(003)
 
 ---
 
@@ -17,9 +20,9 @@
 ## 2. 画面
 | タブ | 中身 |
 |---|---|
-| ① イシューを立てる | タイトル、内容、担当者(宿題は必須)、開始日、期限、優先度、企画ID(4桁・任意) |
+| ① イシューを立てる | タイトル、内容、担当者(7人+全員から複数、必須)、期限、優先度、企画ID(4桁・任意)。開始日はなし |
 | ② イシュー一覧 | ステータスごとの列で並ぶボード表示(リスト表示に切替可)。カードにタイトル・担当・期限・残り日数。制作ボードは承認マーク2つ(秋雨・しの) |
-| ③ ガントチャート | 開始日〜期限を横棒で。担当者ごとに並べ替え。今日の線と、期限切れは赤 |
+| ③ ガントチャート | 登録日〜期限を横棒、期限に◆。期限の近い順。今日の線と、期限切れは赤。スマホは横スクロール |
 | 詳細(一覧から開く) | 内容、ステータス変更、承認ボタン(管理者だけ)、**スレッド(チャット)**、**制作物が見られる場所**(プレビューURL・リポジトリ・動画のリンク)、変更の記録 |
 | メンバー管理(管理者だけ) | 許可するGoogleメールの追加、DiscordのユーザーID |
 
@@ -34,7 +37,8 @@
 | 保留 `on_hold` / 見送り `rejected` | ○ | 1人でも見送りを押したら見送り(案・確認したい点) |
 
 - 承認待ち → 未着手 は **管理者全員(今は秋雨さん・しのさん)の承認がそろったとき自動で** 動く。
-- 進み具合を変えられるのは **担当者と管理者**。承認・見送りは管理者だけ。
+- 進み具合・担当・期限はログインしたメンバーなら変えられる(担当者はログインと別なので)。承認・見送りは管理者だけ。
+- 承認しても AI は自動では動かない。作業は担当が手で「進行中」にする(秋雨さん 12/19、当面この手動運用)。
 - 変わった記録は `status_history` に自動で残る(誰が・いつ)。
 
 ## 4. テーブル(Supabase)
@@ -42,7 +46,8 @@
 |---|---|---|
 | `members` | メンバー兼ログインの許可リスト | email, display_name, role(admin/member), **discord_user_id**, active |
 | `boards` | 宿題 / 制作 の2つ | slug, name, requires_approval, **notify_days_before(7)** |
-| `issues` | イシュー本体 | board_id, title, body, status, priority, requester_id, **assignee_id, start_date, due_date**, kikaku_id, created_by(human/claude/chatgpt) |
+| `issues` | イシュー本体 | board_id, title, body, status, priority, requester_id, **assignee_ids(複数), assign_all(全員), due_date**, kikaku_id, created_by(human/claude/chatgpt)。assignee_id と start_date は旧列で使わない |
+| `assignees` | 担当者(ログインとは別) | name, color(#RRGGBB), sort_order, member_id(任意。ログインとのひも付け), discord_user_id, active |
 | `approvals` | 承認 | issue_id, approver_id, decision(approve/reject) |
 | `comments` | スレッド | issue_id, author_id, author_kind, body |
 | `deliverables` | 制作物の場所 | issue_id, label, url(https だけ), kind |
@@ -120,7 +125,7 @@ Googleスプレッドシートの「アクセス権をリクエスト」と同�
 - `due_soon_issues` ビュー: 「今日送るべき通知」を1行ずつ返す。日付は日本時間で計算。担当者名・`discord_user_id`・残り日数・その日の文面テンプレがそろっている。
 - `notification_log`: 送ったら1行入れる。同じイシュー・同じ残り日数は2回送らない。期限を変えたらまた送れる。
 - `notify_templates`: 文面。差し込みは `{mention}` `{title}` `{due}` `{days}` `{board}` `{url}`。`{mention}` は `<@数字のユーザーID>` に置き換える(名前ではメンションにならない)。
-- `members.discord_user_id`: Discordの開発者モードで「ユーザーIDをコピー」した数字。
+- `assignees.discord_user_id`: Discordの開発者モードで「ユーザーIDをコピー」した数字。ビューは担当者全員分を `discord_user_ids`(配列)で返すので、1通にまとめてメンションする。「全員」のときは使っている担当者全員。
 
 ### 志野さんが作るところ(案)
 1. Edge Function(例 `notify-discord`)を作る: `due_soon_issues` を読む → Discord Webhook に送る → `notification_log` に書く。
