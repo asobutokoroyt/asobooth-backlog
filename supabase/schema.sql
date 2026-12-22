@@ -3,7 +3,8 @@
 -- ※APIキー・パスワード・DiscordのWebhook URLはこのファイルにもリポジトリにも書かない。
 -- ※このファイルは公開リポジトリに置く前提。メールアドレスや本物のデータも書かない。
 -- ※ログインしていない人(anon)はどのテーブルも読めない。読めるのは members に載ったログイン済みの人だけ。
--- ※流したあとの変更は supabase/migrations/ の番号順。新しく作るときはこのファイルだけでよい(004と009を反映済み。005〜008のDiscord通知は本番DBにだけある)。
+-- ※流したあとの変更は supabase/migrations/ の番号順。新しく作るときはこのファイルだけでよい(005までと009を反映済み。
+--   006〜008 は Discord 通知の拡張機能の設定なので、このファイルのあとに続けて流す)。
 
 -- =========================================================
 -- 0. 種類
@@ -170,7 +171,8 @@ create table notification_log (
   days_left int,                 -- 残り何日の通知か(7〜1。過ぎたら0以下)
   due_date  date,                -- 送ったときの期限。期限が変わったらもう一度送れる
   channel   text not null default 'discord',
-  sent_at   timestamptz not null default now(),
+  sent_at   timestamptz default now(),            -- 送信できた日時
+  claimed_at timestamptz default now(),           -- 送信枠を取った日時(005、二重送信よけ)
   unique (issue_id, kind, days_left, due_date)
 );
 
@@ -366,7 +368,7 @@ create policy notify_templates_admin  on notify_templates for all using (is_admi
 --    「通知を送るべきイシュー」をこのビューが返す。通知処理はこれを読んで送り、
 --    送ったら notification_log に1行入れる。Webhook URLは関数のシークレットに置く。
 -- =========================================================
-create or replace view due_soon_issues with (security_invoker = true) as
+create or replace view public.due_soon_issues with (security_invoker = true) as
 with t as (
   select
     i.*,
@@ -375,30 +377,32 @@ with t as (
     b.notify_days_before,
     b.notify_after_due,
     i.due_date - (now() at time zone 'Asia/Tokyo')::date as days_left
-  from issues i
-  join boards b on b.id = i.board_id
+  from public.issues i
+  join public.boards b on b.id = i.board_id
   where i.due_date is not null
     and i.status not in ('done', 'rejected', 'on_hold', 'requested')
 )
 select
   t.id as issue_id, t.board_slug, t.board_name, t.title, t.due_date, t.days_left,
   t.assign_all,
-  (select string_agg(a.name, '・' order by a.sort_order) from assignees a
+  (select string_agg(a.name, '・' order by a.sort_order) from public.assignees a
     where a.active and (t.assign_all or a.id = any (t.assignee_ids))) as assignee_names,
-  (select array_agg(a.discord_user_id order by a.sort_order) from assignees a
+  (select array_agg(a.discord_user_id order by a.sort_order) from public.assignees a
     where a.active and a.discord_user_id is not null and (t.assign_all or a.id = any (t.assignee_ids))) as discord_user_ids,
   case when t.days_left >= 1 then 'countdown' else 'overdue' end as kind,
   nt.template
 from t
-left join notify_templates nt on nt.days_left = case when t.days_left >= 1 then t.days_left else -1 end
+left join public.notify_templates nt on nt.days_left = case when t.days_left >= 1 then t.days_left else -1 end
 where t.days_left <= t.notify_days_before
   and (t.days_left >= 1 or t.notify_after_due)
   and not exists (
-    select 1 from notification_log n
+    select 1 from public.notification_log n
      where n.issue_id = t.id and n.due_date = t.due_date and n.days_left = t.days_left
-       and n.sent_at >= now() - interval '20 hours'
+       and n.kind = case when t.days_left >= 1 then 'countdown' else 'overdue' end
   );
 
+grant select on public.due_soon_issues to service_role;
+grant select, insert, update, delete on public.notification_log to service_role;
 
 -- 文面の初期値(案)。{mention} は <@数字ID> に置き換えて送る
 insert into notify_templates (days_left, template) values
