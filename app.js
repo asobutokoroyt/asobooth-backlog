@@ -1,11 +1,12 @@
-import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js?v=20261219-1520";
+import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js?v=20261222-1400";
 
-const VERSION = "20261219-1520";
+const VERSION = "20261222-1400";
 
 const $ = (s) => document.querySelector(s);
 if (document.querySelector("#ver")) document.querySelector("#ver").textContent = `版 ${VERSION}`;
 const main = $("#main");
 const dlg = $("#dlg");
+dlg.addEventListener("close", () => { dlg.oninput = dlg.onchange = dlg.oncancel = null; });
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const ST = { requested: "承認待ち", todo: "未着手", in_progress: "進行中", review: "確認待ち", done: "完了", on_hold: "保留", rejected: "見送り" };
 const PR = { high: "高", mid: "中", low: "低" };
@@ -273,7 +274,15 @@ function renderGantt() {
   main.querySelectorAll(".gantt [data-id]").forEach((b) => (b.onclick = () => openDetail(Number(b.dataset.id))));
 }
 
-async function openDetail(id) {
+// 詳細の入力欄の今の値。書き込みのあと画面を作り直しても、書きかけを消さないために使う
+const FIELDS = ["#mv", "#du", "#dl", "#du2", "#cm"];
+function readFields() {
+  const v = Object.fromEntries(FIELDS.map((s) => [s, $(s)?.value]));
+  v.picks = [...dlg.querySelectorAll("#asw input:checked")].map((x) => x.value);
+  return v;
+}
+
+async function openDetail(id, keep = null, note = "") {
   const i = st.issues.find((x) => x.id === id);
   const [c, d, h] = await Promise.all([
     st.sb.from("comments").select("*").eq("issue_id", id).order("created_at"),
@@ -289,23 +298,57 @@ async function openDetail(id) {
     <div class="row">${approvalMarks(i)}</div>
     ${isAdmin() && i.status === "requested" ? `<div class="row"><button class="pri" data-a="approve">承認</button><button data-a="reject">見送り</button></div>` : ""}
     ${canMove ? `<div class="row">ステータス <select id="mv">${moveTo.map((s) => `<option value="${s}" ${s === i.status ? "selected" : ""}>${label(s)}</option>`).join("")}</select>
-      期限 <input type="date" id="du" value="${i.due_date || ""}"></div><div class="row" id="asw">担当 ${picker(i.assignee_ids || [], i.assign_all)}</div><div class="row"><button id="sv">保存</button></div>` : ""}
+      期限 <input type="date" id="du" value="${i.due_date || ""}"></div><div class="row" id="asw">担当 ${picker(i.assignee_ids || [], i.assign_all)}</div>` : ""}
     <h3>制作物</h3>${(d.data || []).map((x) => `<div><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.label)}</a></div>`).join("") || "<div class=meta>まだありません</div>"}
     <div class="row"><input id="dl" placeholder="名前"><input id="du2" placeholder="https://..." type="url"><button id="dadd">追加</button></div>
     <h3>スレッド</h3><div class="thread">${(c.data || []).map((x) => `<p><b>${esc(who(x))} ${new Date(x.created_at).toLocaleString("ja-JP")}</b><br>${esc(x.body)}</p>`).join("") || "<div class=meta>まだありません</div>"}</div>
     <div class="row"><textarea id="cm" rows="2" style="flex:1"></textarea><button class="pri" id="cadd">書く</button></div>
     <details><summary>変更の記録</summary>${(h.data || []).map((x) => `<div class="meta">${new Date(x.changed_at).toLocaleString("ja-JP")} ${esc(x.changed_by)}: ${label(x.from_status) || "-"} → ${label(x.to_status)}</div>`).join("")}</details>
-    <div class="row"><span class="sp" style="flex:1"></span><button id="cl">閉じる</button></div>`;
-  const run = async (p) => { const { error } = await p; if (error) return alert("できませんでした: " + error.message); await load(); await openDetail(id); };
-  dlg.querySelectorAll("[data-a]").forEach((b) => (b.onclick = () => run(st.sb.from("approvals").upsert({ issue_id: id, approver_id: st.me.id, decision: b.dataset.a }))));
-  if (canMove) $("#sv").onclick = () => {
-    const a = readPicker($("#asw"));
-    if (!a.assign_all && !a.assignee_ids.length) return alert("担当者を1人以上えらんでね");
-    run(st.sb.from("issues").update({ status: $("#mv").value, ...a, due_date: $("#du").value || null }).eq("id", id));
+    <div class="foot"><span id="note" role="status">${esc(note)}</span><button id="cl">閉じる</button>${canMove ? `<button class="pri" id="sv">保存</button>` : ""}</div>`;
+  const base = canMove ? readFields() : null;
+  if (keep) {
+    for (const s of FIELDS) if (keep[s] !== undefined && $(s)) $(s).value = keep[s];
+    if (keep.picks) dlg.querySelectorAll("#asw input").forEach((x) => (x.checked = keep.picks.includes(x.value)));
+  }
+  // 保存ボタンで書き込む項目のうち、開いたときから変わったものだけ
+  const changes = () => {
+    if (!canMove) return {};
+    const now = readFields(), f = {};
+    if (now["#mv"] !== base["#mv"]) f.status = now["#mv"];
+    if (now["#du"] !== base["#du"]) f.due_date = now["#du"] || null;
+    if (String(now.picks) !== String(base.picks)) Object.assign(f, readPicker($("#asw")));
+    return f;
   };
-  $("#dadd").onclick = () => $("#dl").value && $("#du2").value && run(st.sb.from("deliverables").insert({ issue_id: id, label: $("#dl").value, url: $("#du2").value }));
-  $("#cadd").onclick = () => $("#cm").value.trim() && run(st.sb.from("comments").insert({ issue_id: id, author_id: st.me.id, body: $("#cm").value.trim() }));
-  $("#cl").onclick = () => dlg.close();
+  const dirty = () => Object.keys(changes()).length > 0;
+  const showDirty = () => { if (dirty()) $("#note").textContent = "まだ保存していません"; else if ($("#note").textContent !== note) $("#note").textContent = ""; };
+  dlg.oninput = dlg.onchange = showDirty;
+  showDirty();
+  const close = () => { if (!dirty() || confirm("保存していない変更があります。保存しないで閉じますか?")) dlg.close(); };
+  dlg.oncancel = (e) => { if (e.target === dlg) { e.preventDefault(); close(); } };
+  // clear: 書き込みが済んだので空・最新に戻す欄。ほかの書きかけは残す
+  const run = async (p, clear, done = "") => {
+    const { error } = await p;
+    if (error) return alert("できませんでした: " + error.message);
+    const k = readFields();
+    for (const s of clear) delete k[s];
+    if (canMove && !dirty()) for (const s of ["#mv", "#du", "picks"]) delete k[s];
+    await load();
+    await openDetail(id, k, done);
+  };
+  dlg.querySelectorAll("[data-a]").forEach((b) => (b.onclick = () => run(st.sb.from("approvals").upsert({ issue_id: id, approver_id: st.me.id, decision: b.dataset.a }), ["#mv"])));
+  if (canMove) $("#sv").onclick = async () => {
+    const a = readPicker($("#asw")), f = changes();
+    if (!a.assign_all && !a.assignee_ids.length) return alert("担当者を1人以上えらんでね");
+    if (!Object.keys(f).length) return ($("#note").textContent = "変更はありません");
+    $("#sv").disabled = true;
+    try {
+      const p = st.sb.from("issues").update(f).eq("id", id).select("id");
+      await run(p.then((r) => (r.error || r.data?.length ? r : { error: { message: "書き込めませんでした(権限がないか、消えたイシューです)" } })), ["#mv", "#du", "picks"], "保存しました");
+    } finally { if ($("#sv")) $("#sv").disabled = false; }
+  };
+  $("#dadd").onclick = () => $("#dl").value && $("#du2").value && run(st.sb.from("deliverables").insert({ issue_id: id, label: $("#dl").value, url: $("#du2").value }), ["#dl", "#du2"]);
+  $("#cadd").onclick = () => $("#cm").value.trim() && run(st.sb.from("comments").insert({ issue_id: id, author_id: st.me.id, body: $("#cm").value.trim() }), ["#cm"]);
+  $("#cl").onclick = close;
   if (!dlg.open) dlg.showModal();
 }
 
