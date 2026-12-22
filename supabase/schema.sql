@@ -3,7 +3,7 @@
 -- ※APIキー・パスワード・DiscordのWebhook URLはこのファイルにもリポジトリにも書かない。
 -- ※このファイルは公開リポジトリに置く前提。メールアドレスや本物のデータも書かない。
 -- ※ログインしていない人(anon)はどのテーブルも読めない。読めるのは members に載ったログイン済みの人だけ。
--- ※流したあとの変更は supabase/migrations/ の番号順。新しく作るときはこのファイルだけでよい(005までと009を反映済み。
+-- ※流したあとの変更は supabase/migrations/ の番号順。新しく作るときはこのファイルだけでよい(005までと009・010を反映済み。
 --   006〜008 は Discord 通知の拡張機能の設定なので、このファイルのあとに続けて流す)。
 
 -- =========================================================
@@ -116,6 +116,8 @@ create table issues (
   created_by   actor_kind not null default 'human',
   created_at   timestamptz not null default now(),
   updated_at   timestamptz not null default now(),
+  canceled_at  timestamptz,                   -- 取り消した日時。空なら取り消していない(010)
+  canceled_by  text,                          -- 取り消した人の名前(010)
   check (start_date is null or due_date is null or start_date <= due_date)
 );
 create index on issues (board_id, status);
@@ -243,6 +245,46 @@ begin
 end $$;
 create trigger issues_check_assignees before insert or update of assignee_ids on issues
   for each row execute function check_assignees();
+
+-- 4-3c. 取り消し(010)
+-- 取り消し = canceled_at に日時を入れる / 元に戻す = null にする。行は消さない。
+-- 取り消せるのは立てた本人と管理者、戻せるのは管理者だけ。日時と名前は画面の値を信じずここで入れる。
+-- AI用の入口(service_role)からは取り消せない。auth.role() が空なのは SQL を直接流したとき(運用作業)だけ
+create or replace function guard_issue_cancel() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if tg_op = 'INSERT' then
+    new.canceled_at := null;
+    new.canceled_by := null;
+    return new;
+  end if;
+  if old.canceled_at is null and new.canceled_at is null then
+    new.canceled_by := null;
+    return new;
+  end if;
+  if old.canceled_at is not null and new.canceled_at is not null then
+    raise exception 'このタスクは取り消されています。変えるときは管理者が元に戻してください';
+  end if;
+  if new.canceled_at is not null then
+    if not (is_admin() or coalesce(old.requester_id = current_member_id(), false) or auth.role() is null) then
+      raise exception '取り消せるのは立てた本人と管理者だけです';
+    end if;
+    new.canceled_at := now();
+    new.canceled_by := coalesce(
+      nullif(current_setting('app.actor', true), ''),
+      (select display_name from members where id = current_member_id()),
+      'system'
+    );
+  else
+    if not (is_admin() or auth.role() is null) then
+      raise exception '元に戻せるのは管理者だけです';
+    end if;
+    new.canceled_by := null;
+  end if;
+  return new;
+end $$;
+create trigger issues_cancel before insert or update on issues
+  for each row execute function guard_issue_cancel();
 
 -- 4-4. ステータスの記録
 create or replace function log_status_change() returns trigger
@@ -381,6 +423,7 @@ with t as (
   join public.boards b on b.id = i.board_id
   where i.due_date is not null
     and i.status not in ('done', 'rejected', 'on_hold', 'requested')
+    and i.canceled_at is null
 )
 select
   t.id as issue_id, t.board_slug, t.board_name, t.title, t.due_date, t.days_left,
@@ -431,6 +474,7 @@ returns setof issues
 language sql stable security definer set search_path = public as $$
   select i.* from issues i join boards b on b.id = i.board_id
    where i.status not in ('done', 'rejected')
+     and i.canceled_at is null
      and (p_board is null or b.slug = p_board)
    order by i.due_date nulls last, i.id
 $$;

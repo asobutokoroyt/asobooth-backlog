@@ -1,6 +1,6 @@
-import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js?v=20261222-1500";
+import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js?v=20261222-1353";
 
-const VERSION = "20261222-1500";
+const VERSION = "20261222-1353";
 
 const $ = (s) => document.querySelector(s);
 if (document.querySelector("#ver")) document.querySelector("#ver").textContent = `版 ${VERSION}`;
@@ -10,7 +10,7 @@ dlg.addEventListener("close", () => { dlg.oninput = dlg.onchange = dlg.oncancel 
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const ST = { requested: "承認待ち", todo: "未着手", in_progress: "進行中", review: "確認待ち", done: "完了", on_hold: "保留", rejected: "見送り" };
 const PR = { high: "高", mid: "中", low: "低" };
-const st = { sb: null, me: null, members: [], assignees: [], boards: [], board: null, issues: [], approvals: [], progress: [], tab: "list" };
+const st = { sb: null, me: null, members: [], assignees: [], boards: [], board: null, issues: [], canceled: [], approvals: [], progress: [], tab: "list" };
 
 const today = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; };
 const toDate = (s) => (s ? new Date(s + "T00:00:00") : null);
@@ -184,7 +184,8 @@ async function load() {
   if (!st.board) return msg("ボードがありません。schema.sql を流したか確認してね。");
   const { data, error } = await st.sb.from("issues").select("*").eq("board_id", st.board.id).order("due_date", { nullsFirst: false }).order("id");
   if (error) return msg(`読み込みに失敗しました: ${esc(error.message)}`);
-  st.issues = data || [];
+  st.issues = (data || []).filter((i) => !i.canceled_at);
+  st.canceled = (data || []).filter((i) => i.canceled_at);
   const ids = st.issues.map((i) => i.id);
   st.approvals = ids.length ? (await st.sb.from("approvals").select("*").in("issue_id", ids)).data || [] : [];
   if (ids.length) {
@@ -212,15 +213,27 @@ function renderNew() {
     <label>企画名(任意)<input name="kikaku_name" maxlength="100" placeholder="例: 画像福笑い"></label></div>
     ${st.board.requires_approval ? "<p>出したあと、秋雨さんとしのさんの承認で動き出します。</p>" : ""}
     <button class="pri">立てる</button></form>`;
+  let sending = false; // 2回押しても1件しか立たないように
   $("#nf").onsubmit = async (e) => {
     e.preventDefault();
+    if (sending) return;
     const f = Object.fromEntries(new FormData(e.target));
     f.kikaku_name = f.kikaku_name?.trim() || null;
     if (!f.due_date) f.due_date = null;
     const a = readPicker(e.target);
     if (!a.assign_all && !a.assignee_ids.length) return alert("担当者を1人以上えらんでね");
-    const { error } = await st.sb.from("issues").insert({ ...f, ...a, board_id: st.board.id, requester_id: st.me.id });
-    if (error) return alert("立てられませんでした: " + error.message);
+    const b = e.target.querySelector("button.pri");
+    sending = b.disabled = true;
+    b.textContent = "立てています…";
+    let error;
+    try {
+      ({ error } = await st.sb.from("issues").insert({ ...f, ...a, board_id: st.board.id, requester_id: st.me.id }));
+    } catch (x) { error = x; }
+    if (error) {
+      sending = b.disabled = false;
+      b.textContent = "立てる";
+      return alert("立てられませんでした: " + error.message);
+    }
     st.tab = "list";
     await load();
   };
@@ -244,13 +257,35 @@ function renderList() {
   const mine = localStorage.getItem("mine") === "1";
   const myIds = st.assignees.filter((a) => a.member_id === st.me.id).map((a) => a.id);
   const list = st.issues.filter((i) => !mine || i.requester_id === st.me.id || i.assign_all || i.assignee_ids?.some((x) => myIds.includes(x)));
-  main.innerHTML = `<div class="row"><label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="mine" ${mine ? "checked" : ""}>自分のだけ</label></div>
+  main.innerHTML = `<div class="row"><label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="mine" ${mine ? "checked" : ""}>自分のだけ</label>${isAdmin() && st.canceled.length ? `<button id="cxl">取り消したタスク ${st.canceled.length}件</button>` : ""}</div>
     <div class="cols">${statuses().map((s) => `<div class="col"><h3><span>${label(s)}</span><span>${list.filter((i) => i.status === s).length}</span></h3>
     ${list.filter((i) => i.status === s).map((i) => `<div class="card" data-id="${i.id}" style="border-left-color:${esc(edge(i))}"><div>${esc(i.title)}</div>
     <div class="meta">${progChips(i)}${dueBadge(i)}<span>${PR[i.priority]}</span>${i.kikaku_name ? `<span>${esc(i.kikaku_name)}</span>` : ""}</div>
     <div class="meta">${approvalMarks(i)}</div></div>`).join("")}</div>`).join("")}</div>`;
   $("#mine").onchange = (e) => { localStorage.setItem("mine", e.target.checked ? "1" : "0"); renderList(); };
+  if ($("#cxl")) $("#cxl").onclick = showCanceled;
   main.querySelectorAll(".card").forEach((c) => (c.onclick = () => openDetail(Number(c.dataset.id))));
+}
+
+// 取り消し・元に戻す。日時と名前、できる人かどうかはDB側で決める(010)
+async function setCanceled(id, on) {
+  const { data, error } = await st.sb.from("issues").update({ canceled_at: on ? new Date().toISOString() : null }).eq("id", id).select("id");
+  if (error || !data?.length) { alert("できませんでした: " + (error?.message || "書き込めませんでした")); return false; }
+  await load();
+  return true;
+}
+
+function showCanceled() {
+  dlg.innerHTML = `<h2>取り消したタスク</h2>${st.canceled.map((i) => `<div class="card"><div><b>${esc(i.title)}</b></div>
+    <div class="meta">${chips(i)}<span>${label(i.status)}</span><span>取り消し ${esc(i.canceled_by)} ${new Date(i.canceled_at).toLocaleString("ja-JP")}</span></div>
+    <div class="row"><button data-back="${i.id}">元に戻す</button></div></div>`).join("") || "<p>ありません。</p>"}
+    <div class="row"><button id="cl">閉じる</button></div>`;
+  dlg.querySelectorAll("[data-back]").forEach((b) => (b.onclick = async () => {
+    b.disabled = true;
+    if (await setCanceled(Number(b.dataset.back), false)) showCanceled(); else b.disabled = false;
+  }));
+  $("#cl").onclick = () => dlg.close();
+  if (!dlg.open) dlg.showModal();
 }
 
 function renderGantt() {
@@ -321,6 +356,7 @@ async function openDetail(id, keep = null, note = "") {
     <h3>スレッド</h3><div class="thread">${(c.data || []).map((x) => `<p><b>${esc(who(x))} ${new Date(x.created_at).toLocaleString("ja-JP")}</b><br>${esc(x.body)}</p>`).join("") || "<div class=meta>まだありません</div>"}</div>
     <div class="row"><textarea id="cm" rows="2" style="flex:1"></textarea><button class="pri" id="cadd">書く</button></div>
     <details><summary>変更の記録</summary>${(h.data || []).map((x) => `<div class="meta">${new Date(x.changed_at).toLocaleString("ja-JP")} ${esc(x.changed_by)}: ${label(x.from_status) || "-"} → ${label(x.to_status)}</div>`).join("")}</details>
+    ${isAdmin() || (i.requester_id && i.requester_id === st.me.id) ? `<div class="row"><button class="danger" id="del">このタスクを取り消す</button></div>` : ""}
     <div class="foot"><span id="note" role="status">${esc(note)}</span><button id="cl">閉じる</button>${canMove ? `<button class="pri" id="sv">保存</button>` : ""}</div>`;
   const base = canMove ? readFields() : null;
   if (keep) {
@@ -351,8 +387,12 @@ async function openDetail(id, keep = null, note = "") {
   const close = () => { if (!dirty() || confirm("保存していない変更があります。保存しないで閉じますか?")) dlg.close(); };
   dlg.oncancel = (e) => { if (e.target === dlg) { e.preventDefault(); close(); } };
   // clear: 書き込みが済んだので空・最新に戻す欄。ほかの書きかけは残す
+  let busy = false; // 2回押しで二重に書き込まないように
   const run = async (p, clear, done = "") => {
-    const { error } = await p;
+    if (busy) return;
+    busy = true;
+    let error;
+    try { ({ error } = await p); } finally { busy = false; }
     if (error) return alert("できませんでした: " + error.message);
     const k = readFields();
     for (const s of clear) delete k[s];
@@ -378,6 +418,11 @@ async function openDetail(id, keep = null, note = "") {
   };
   $("#dadd").onclick = () => $("#dl").value && $("#du2").value && run(st.sb.from("deliverables").insert({ issue_id: id, label: $("#dl").value, url: $("#du2").value }), ["#dl", "#du2"]);
   $("#cadd").onclick = () => $("#cm").value.trim() && run(st.sb.from("comments").insert({ issue_id: id, author_id: st.me.id, body: $("#cm").value.trim() }), ["#cm"]);
+  if ($("#del")) $("#del").onclick = async () => {
+    if (!confirm(`「${i.title}」を取り消しますか?\n一覧とガントから消え、期限の通知も止まります。管理者なら元に戻せます。`)) return;
+    $("#del").disabled = true;
+    if (await setCanceled(id, true)) dlg.close(); else $("#del").disabled = false;
+  };
   $("#cl").onclick = close;
   if (!dlg.open) dlg.showModal();
 }
