@@ -3,7 +3,7 @@
 -- ※APIキー・パスワード・DiscordのWebhook URLはこのファイルにもリポジトリにも書かない。
 -- ※このファイルは公開リポジトリに置く前提。メールアドレスや本物のデータも書かない。
 -- ※ログインしていない人(anon)はどのテーブルも読めない。読めるのは members に載ったログイン済みの人だけ。
--- ※流したあとの変更は supabase/migrations/ の番号順。新しく作るときはこのファイルだけでよい(004まで反映済み)。
+-- ※流したあとの変更は supabase/migrations/ の番号順。新しく作るときはこのファイルだけでよい(004と009を反映済み。005〜008のDiscord通知は本番DBにだけある)。
 
 -- =========================================================
 -- 0. 種類
@@ -560,6 +560,45 @@ revoke execute on function approve_access_request(bigint) from public, anon;
 revoke execute on function reject_access_request(bigint)  from public, anon;
 grant  execute on function approve_access_request(bigint) to authenticated;
 grant  execute on function reject_access_request(bigint)  to authenticated;
+
+-- =========================================================
+-- 9. 担当者ごとのステータス(009)。行が無い担当者は「未着手」
+-- =========================================================
+create table assignee_progress (
+  issue_id    bigint not null references issues(id) on delete cascade,
+  assignee_id bigint not null references assignees(id) on delete cascade,
+  status      issue_status not null default 'todo'
+              check (status in ('todo', 'in_progress', 'review', 'done', 'on_hold')),
+  updated_by  text not null default '',          -- 変えた人の名前(自動で入る)
+  updated_at  timestamptz not null default now(), -- 変えた日時(自動で入る)
+  primary key (issue_id, assignee_id)
+);
+
+-- そのイシューの担当者だけ・承認後だけ書ける。変えた人と日時は画面の値を信じずここで入れる
+create or replace function check_assignee_progress() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare i issues;
+begin
+  select * into i from issues where id = new.issue_id;
+  if not found or not (i.assign_all or new.assignee_id = any (i.assignee_ids)) then
+    raise exception 'この人はこのイシューの担当ではありません';
+  end if;
+  if i.status in ('requested', 'rejected') then
+    raise exception '承認待ち・見送りのイシューでは担当者ごとのステータスを変えられません';
+  end if;
+  new.updated_by := coalesce((select display_name from members where id = current_member_id()), 'system');
+  new.updated_at := now();
+  return new;
+end $$;
+create trigger assignee_progress_check before insert or update on assignee_progress
+  for each row execute function check_assignee_progress();
+
+alter table assignee_progress enable row level security;
+revoke all on assignee_progress from anon, authenticated;
+grant select, insert, update on assignee_progress to authenticated;
+create policy assignee_progress_select on assignee_progress for select using (is_member());
+create policy assignee_progress_insert on assignee_progress for insert with check (is_member());
+create policy assignee_progress_update on assignee_progress for update using (is_member()) with check (is_member());
 
 -- 最初の管理者(メールは作るときに入れる。ここには書かない)
 -- insert into members (email, display_name, role) values ('<秋雨さんのGoogleメール>', '秋雨', 'admin');

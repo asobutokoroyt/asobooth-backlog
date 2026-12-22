@@ -1,6 +1,6 @@
-import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js?v=20261222-1400";
+import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js?v=20261222-1500";
 
-const VERSION = "20261222-1400";
+const VERSION = "20261222-1500";
 
 const $ = (s) => document.querySelector(s);
 if (document.querySelector("#ver")) document.querySelector("#ver").textContent = `版 ${VERSION}`;
@@ -10,7 +10,7 @@ dlg.addEventListener("close", () => { dlg.oninput = dlg.onchange = dlg.oncancel 
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const ST = { requested: "承認待ち", todo: "未着手", in_progress: "進行中", review: "確認待ち", done: "完了", on_hold: "保留", rejected: "見送り" };
 const PR = { high: "高", mid: "中", low: "低" };
-const st = { sb: null, me: null, members: [], assignees: [], boards: [], board: null, issues: [], approvals: [], tab: "list" };
+const st = { sb: null, me: null, members: [], assignees: [], boards: [], board: null, issues: [], approvals: [], progress: [], tab: "list" };
 
 const today = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; };
 const toDate = (s) => (s ? new Date(s + "T00:00:00") : null);
@@ -23,6 +23,14 @@ const chip = (n, c) => `<span class="chip" style="background:${esc(c)};color:${f
 const chips = (i) => i.assign_all ? chip("全員", "#444444") : st.assignees.filter((a) => i.assignee_ids?.includes(a.id)).map((a) => chip(a.name, a.color)).join("") || "";
 const edge = (i) => i.assign_all ? "#444444" : st.assignees.find((a) => i.assignee_ids?.includes(a.id))?.color || "#c9cce0";
 const assigneeText = (i) => i.assign_all ? "全員" : st.assignees.filter((a) => i.assignee_ids?.includes(a.id)).map((a) => a.name).join("・");
+// 担当者ごとのステータス。記録が無い人は「未着手」
+const PG = ["todo", "in_progress", "review", "done", "on_hold"];
+const people = (i) => st.assignees.filter((a) => (i.assign_all ? a.active : i.assignee_ids?.includes(a.id)));
+const prog = (i, a) => st.progress.find((p) => p.issue_id === i.id && p.assignee_id === a.id);
+const progSt = (i, a) => prog(i, a)?.status || "todo";
+const hasProg = (i) => !["requested", "rejected"].includes(i.status) && people(i).length > 0;
+const doneCount = (i) => { const p = people(i), n = p.filter((a) => progSt(i, a) === "done").length; return `<span class="cnt ${n === p.length ? "all" : ""}">完了 ${n}/${p.length}人</span>`; };
+const progChips = (i) => !hasProg(i) ? chips(i) : `${doneCount(i)}${people(i).map((a) => `<span class="pp ${progSt(i, a)}">${chip(a.name, a.color)}${progSt(i, a) === "done" ? "✓" : ""}${ST[progSt(i, a)]}</span>`).join("")}`;
 function picker(ids = [], all = false) {
   return `<div class="picks"><label class="pick"><input type="checkbox" value="all" ${all ? "checked" : ""}>${chip("全員", "#444444")}</label>${st.assignees.filter((a) => a.active || ids.includes(a.id)).map((a) =>
     `<label class="pick"><input type="checkbox" value="${a.id}" ${ids.includes(a.id) ? "checked" : ""}>${chip(a.name, a.color)}</label>`).join("")}</div>`;
@@ -179,6 +187,11 @@ async function load() {
   st.issues = data || [];
   const ids = st.issues.map((i) => i.id);
   st.approvals = ids.length ? (await st.sb.from("approvals").select("*").in("issue_id", ids)).data || [] : [];
+  if (ids.length) {
+    const p = await st.sb.from("assignee_progress").select("*").in("issue_id", ids);
+    if (p.error) return msg(`読み込みに失敗しました: ${esc(p.error.message)}`);
+    st.progress = p.data || [];
+  } else st.progress = [];
   render();
 }
 
@@ -234,7 +247,7 @@ function renderList() {
   main.innerHTML = `<div class="row"><label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="mine" ${mine ? "checked" : ""}>自分のだけ</label></div>
     <div class="cols">${statuses().map((s) => `<div class="col"><h3><span>${label(s)}</span><span>${list.filter((i) => i.status === s).length}</span></h3>
     ${list.filter((i) => i.status === s).map((i) => `<div class="card" data-id="${i.id}" style="border-left-color:${esc(edge(i))}"><div>${esc(i.title)}</div>
-    <div class="meta">${chips(i)}${dueBadge(i)}<span>${PR[i.priority]}</span>${i.kikaku_name ? `<span>${esc(i.kikaku_name)}</span>` : ""}</div>
+    <div class="meta">${progChips(i)}${dueBadge(i)}<span>${PR[i.priority]}</span>${i.kikaku_name ? `<span>${esc(i.kikaku_name)}</span>` : ""}</div>
     <div class="meta">${approvalMarks(i)}</div></div>`).join("")}</div>`).join("")}</div>`;
   $("#mine").onchange = (e) => { localStorage.setItem("mine", e.target.checked ? "1" : "0"); renderList(); };
   main.querySelectorAll(".card").forEach((c) => (c.onclick = () => openDetail(Number(c.dataset.id))));
@@ -258,7 +271,7 @@ function renderGantt() {
     if (d.getDate() === 1 || k === 0 || d.getDay() === 1) head += `<span class="gday" style="left:${k * W}px">${d.getMonth() + 1}/${d.getDate()}</span>`;
   }
   const line = `<div class="gtoday" style="left:${x(t0)}px"></div>`;
-  const lab = (i) => `<div class="glabel" data-id="${i.id}" title="${esc(i.title)} / ${esc(assigneeText(i))}">${esc(i.title)} ${chips(i)}</div>`;
+  const lab = (i) => `<div class="glabel" data-id="${i.id}" title="${esc(i.title)} / ${esc(assigneeText(i))}">${esc(i.title)} ${hasProg(i) ? doneCount(i) : ""} ${chips(i)}</div>`;
   const rowDue = (i) => {
     const s = Math.min(made(i), toDate(i.due_date)), e = toDate(i.due_date);
     const cls = i.status === "done" ? "done" : daysLeft(i.due_date) < 0 ? "late" : "";
@@ -278,6 +291,7 @@ function renderGantt() {
 const FIELDS = ["#mv", "#du", "#dl", "#du2", "#cm"];
 function readFields() {
   const v = Object.fromEntries(FIELDS.map((s) => [s, $(s)?.value]));
+  v.pg = Object.fromEntries([...dlg.querySelectorAll(".pg")].map((x) => [x.dataset.as, x.value]));
   v.picks = [...dlg.querySelectorAll("#asw input:checked")].map((x) => x.value);
   return v;
 }
@@ -297,7 +311,10 @@ async function openDetail(id, keep = null, note = "") {
     <p class="body">${esc(i.body)}</p>
     <div class="row">${approvalMarks(i)}</div>
     ${isAdmin() && i.status === "requested" ? `<div class="row"><button class="pri" data-a="approve">承認</button><button data-a="reject">見送り</button></div>` : ""}
-    ${canMove ? `<div class="row">ステータス <select id="mv">${moveTo.map((s) => `<option value="${s}" ${s === i.status ? "selected" : ""}>${label(s)}</option>`).join("")}</select>
+    ${hasProg(i) ? `<h3>担当者ごとのステータス ${doneCount(i)}</h3><div class="pgs">${people(i).map((a) => `<label class="pgr">${chip(a.name, a.color)}
+      <select class="pg" data-as="${a.id}" aria-label="${esc(a.name)}のステータス">${PG.map((s) => `<option value="${s}" ${s === progSt(i, a) ? "selected" : ""}>${ST[s]}</option>`).join("")}</select>
+      <small>${prog(i, a) ? `${esc(prog(i, a).updated_by)} ${new Date(prog(i, a).updated_at).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}` : ""}</small></label>`).join("")}</div>` : ""}
+    ${canMove ? `<h3>イシュー全体</h3><div class="row">ステータス <select id="mv">${moveTo.map((s) => `<option value="${s}" ${s === i.status ? "selected" : ""}>${label(s)}</option>`).join("")}</select>
       期限 <input type="date" id="du" value="${i.due_date || ""}"></div><div class="row" id="asw">担当 ${picker(i.assignee_ids || [], i.assign_all)}</div>` : ""}
     <h3>制作物</h3>${(d.data || []).map((x) => `<div><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.label)}</a></div>`).join("") || "<div class=meta>まだありません</div>"}
     <div class="row"><input id="dl" placeholder="名前"><input id="du2" placeholder="https://..." type="url"><button id="dadd">追加</button></div>
@@ -308,6 +325,7 @@ async function openDetail(id, keep = null, note = "") {
   const base = canMove ? readFields() : null;
   if (keep) {
     for (const s of FIELDS) if (keep[s] !== undefined && $(s)) $(s).value = keep[s];
+    for (const [a, s] of Object.entries(keep.pg || {})) { const x = dlg.querySelector(`.pg[data-as="${a}"]`); if (x) x.value = s; }
     if (keep.picks) dlg.querySelectorAll("#asw input").forEach((x) => (x.checked = keep.picks.includes(x.value)));
   }
   // 保存ボタンで書き込む項目のうち、開いたときから変わったものだけ
@@ -319,7 +337,14 @@ async function openDetail(id, keep = null, note = "") {
     if (String(now.picks) !== String(base.picks)) Object.assign(f, readPicker($("#asw")));
     return f;
   };
-  const dirty = () => Object.keys(changes()).length > 0;
+  // 担当から外した人の分は送らない
+  const pgChanges = () => {
+    if (!canMove) return [];
+    const now = readFields(), a = readPicker($("#asw"));
+    return Object.entries(now.pg).filter(([k, s]) => s !== base.pg[k] && (a.assign_all || a.assignee_ids.includes(Number(k))))
+      .map(([k, s]) => ({ issue_id: id, assignee_id: Number(k), status: s }));
+  };
+  const dirty = () => Object.keys(changes()).length > 0 || pgChanges().length > 0;
   const showDirty = () => { if (dirty()) $("#note").textContent = "まだ保存していません"; else if ($("#note").textContent !== note) $("#note").textContent = ""; };
   dlg.oninput = dlg.onchange = showDirty;
   showDirty();
@@ -331,19 +356,24 @@ async function openDetail(id, keep = null, note = "") {
     if (error) return alert("できませんでした: " + error.message);
     const k = readFields();
     for (const s of clear) delete k[s];
-    if (canMove && !dirty()) for (const s of ["#mv", "#du", "picks"]) delete k[s];
+    if (canMove && !dirty()) for (const s of ["#mv", "#du", "picks", "pg"]) delete k[s];
     await load();
     await openDetail(id, k, done);
   };
   dlg.querySelectorAll("[data-a]").forEach((b) => (b.onclick = () => run(st.sb.from("approvals").upsert({ issue_id: id, approver_id: st.me.id, decision: b.dataset.a }), ["#mv"])));
   if (canMove) $("#sv").onclick = async () => {
-    const a = readPicker($("#asw")), f = changes();
+    const a = readPicker($("#asw")), f = changes(), pg = pgChanges();
     if (!a.assign_all && !a.assignee_ids.length) return alert("担当者を1人以上えらんでね");
-    if (!Object.keys(f).length) return ($("#note").textContent = "変更はありません");
+    if (!Object.keys(f).length && !pg.length) return ($("#note").textContent = "変更はありません");
     $("#sv").disabled = true;
     try {
-      const p = st.sb.from("issues").update(f).eq("id", id).select("id");
-      await run(p.then((r) => (r.error || r.data?.length ? r : { error: { message: "書き込めませんでした(権限がないか、消えたイシューです)" } })), ["#mv", "#du", "picks"], "保存しました");
+      const write = async () => {
+        if (pg.length) { const r = await st.sb.from("assignee_progress").upsert(pg); if (r.error) return r; }
+        if (!Object.keys(f).length) return {};
+        const r = await st.sb.from("issues").update(f).eq("id", id).select("id");
+        return r.error || r.data?.length ? r : { error: { message: "書き込めませんでした(権限がないか、消えたイシューです)" } };
+      };
+      await run(write(), ["#mv", "#du", "picks", "pg"], "保存しました");
     } finally { if ($("#sv")) $("#sv").disabled = false; }
   };
   $("#dadd").onclick = () => $("#dl").value && $("#du2").value && run(st.sb.from("deliverables").insert({ issue_id: id, label: $("#dl").value, url: $("#du2").value }), ["#dl", "#du2"]);

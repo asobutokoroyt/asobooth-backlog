@@ -11,6 +11,7 @@
 - 12/19 期限なしのイシューもガントに出すようにした(下にまとめて「期限なし」の目印)
 - 12/19 キャッシュ対策: JSの読み込みに版(?v=…)を付け、画面右下に版を表示
 - 12/22 詳細の「保存」を下に固定して目立たせ、「保存しました」と未保存の確認を付けた(DB変更なし)
+- 12/22 担当者ごとのステータスを追加(009)。一覧に「完了 2/5人」と各自の状態を出す
 
 ---
 
@@ -54,6 +55,7 @@
 | `boards` | 宿題 / 制作 の2つ | slug, name, requires_approval, **notify_days_before(7)** |
 | `issues` | イシュー本体 | board_id, title, body, status, priority, requester_id, **assignee_ids(複数), assign_all(全員), due_date**, kikaku_name(企画名・自由記入), created_by(human/claude/chatgpt)。assignee_id・start_date・kikaku_id は旧列で使わない |
 | `assignees` | 担当者(ログインとは別) | name, color(#RRGGBB), sort_order, member_id(任意。ログインとのひも付け), discord_user_id, active |
+| `assignee_progress` | 担当者ごとのステータス | issue_id, assignee_id, status(未着手/進行中/確認待ち/完了/保留), updated_by, updated_at。行が無い人は未着手 |
 | `approvals` | 承認 | issue_id, approver_id, decision(approve/reject) |
 | `comments` | スレッド | issue_id, author_id, author_kind, body |
 | `deliverables` | 制作物の場所 | issue_id, label, url(https だけ), kind |
